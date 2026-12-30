@@ -1,10 +1,13 @@
 import { useRpc } from "@getpaseo/plugin/client";
+import { Icon } from "@getpaseo/plugin/client/ui";
 import { useMutation } from "@tanstack/react-query";
 import { useState } from "react";
 import { Text, View } from "react-native";
+import type { AutoSyncStatus } from "../shared/auto";
 import type { GitSettings } from "../shared/git";
 import { applySyncRpc, previewSyncRpc, type SyncChange } from "../shared/sync";
-import { createUi, operationKey, safeErrorText, type PanelProps } from "./ui";
+import { repositoryLabel, reviewLabel, statuses, syncTime } from "./dashboard";
+import { createUi, operationKey, row, safeErrorText, type PanelProps } from "./ui";
 
 type Choice = "local" | "remote";
 
@@ -28,17 +31,18 @@ function isDeletion({ action, localName, remoteName }: SyncChange, choice?: Choi
   return action === "deleteLocal" || action === "deleteRemote";
 }
 
-/** `blocked`는 동기화할 수 없는 이유, `target`은 화면에 표시된 저장소다. 연결 설정이 바뀌면 부모가 key로 이 패널을 새로 만든다. */
 export function SyncPanel({
   theme,
   hostId,
   busy,
   notice,
   onFinished,
-  blocked,
+  status,
+  compact,
+  manage,
   target,
-}: PanelProps & { blocked: string | null; target: GitSettings }) {
-  const { text, muted, danger, success, heading, card, button, option } = createUi(theme);
+}: PanelProps & { status: AutoSyncStatus; target: GitSettings; compact: boolean; manage: () => void }) {
+  const { text, muted, danger, success, heading, card, divider, button, option } = createUi(theme);
   const [choices, setChoices] = useState<ReadonlyMap<string, Choice>>(new Map());
   const applySync = useRpc(applySyncRpc);
   const mutationKey = operationKey(hostId);
@@ -82,24 +86,48 @@ export function SyncPanel({
   });
   const unresolved = conflicts.length - resolutions.length;
   const deletions = changes.filter((change) => isDeletion(change, choices.get(change.id))).length;
-  const disabled = busy || blocked !== null;
+  const disabled = busy || preview.isPending || apply.isPending;
+  const { state, lastSyncAt } = status;
+  const { title, icon, color } = statuses[state];
+  const paused = state === "conflict" || state === "deletion";
+  const { colors } = theme;
+  const accent = colors[color];
 
   return (
-    <View style={{ gap: 12 }}>
-      <Text accessibilityRole="header" style={heading}>
-        수동 동기화
-      </Text>
-      <Text style={muted}>
-        변경 내역을 확인한 뒤 적용하세요. 적용 전에 이 호스트의 프로필을 자동으로 백업합니다.
-      </Text>
-      {blocked && <Text style={muted}>{blocked}</Text>}
-      {button(preview.isPending ? "확인 중…" : "변경 내역 확인", disabled, () => preview.mutate(target))}
+    <View style={[card, (paused || state === "error") && { borderColor: accent }]}>
+      <View style={compact ? { gap: 14 } : row}>
+        <View style={{ flexDirection: "row", gap: 12, alignItems: "center", flexGrow: 1, flexShrink: 1 }}>
+          <View style={{ padding: 9, borderRadius: 24, backgroundColor: colors.surface2 }}>
+            <Icon name={icon} size={21} color={accent} />
+          </View>
+          <View style={{ flexShrink: 1, gap: 4 }} accessibilityLiveRegion="polite">
+            <Text accessibilityRole="header" style={heading}>{title}</Text>
+            {paused && <Text style={muted}>자동 적용 일시정지 · 검토 후 적용하면 재개합니다.</Text>}
+            {state === "error" && (
+              <Text style={danger}>{safeErrorText({ message: status.message ?? "" }, "")} 다음 주기에 다시 시도합니다.</Text>
+            )}
+            <Text style={muted}>마지막 동기화 · {syncTime(lastSyncAt)}</Text>
+          </View>
+        </View>
+        {preview.data
+          ? button("검토 닫기", disabled, () => preview.reset())
+          : button(preview.isPending ? "확인 중…" : reviewLabel(state), disabled, () => preview.mutate(target), "primary")}
+      </View>
+      <View style={[row, divider, { flexWrap: "nowrap", gap: compact ? 6 : 10 }]}>
+        <Icon name="BookMarked" size={16} color={colors.foregroundMuted} />
+        <Text style={[text, { flex: 1, minWidth: 0 }]} numberOfLines={2}>{repositoryLabel(target.url)}</Text>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 4, borderRadius: 6, padding: 5, backgroundColor: colors.surface2 }}>
+          <Icon name="GitBranch" size={13} color={colors.foregroundMuted} />
+          <Text style={muted}>{target.branch}</Text>
+        </View>
+        {button("관리", disabled, manage, "quiet")}
+      </View>
       {notice && preview.isIdle && (
         <Text accessibilityLiveRegion="polite" style={notice.ok ? success : danger}>
           {notice.text}
         </Text>
       )}
-      {preview.data && !blocked && (
+      {preview.data && (
         <>
           <Text accessibilityLiveRegion="polite" style={text}>
             {changes.length
@@ -108,8 +136,8 @@ export function SyncPanel({
           </Text>
           {changes.map((change) => (
             <View key={change.id} style={card}>
-              <Text style={text}>{change.name}</Text>
-              <Text style={isDeletion(change) ? danger : muted}>{ACTION_LABELS[change.action]}</Text>
+              <Text style={[text, { fontWeight: "600" }]}>{change.name}</Text>
+              <Text style={isDeletion(change, choices.get(change.id)) ? danger : muted}>{ACTION_LABELS[change.action]}</Text>
               {change.action !== "conflict" &&
                 change.localName !== null &&
                 change.remoteName !== null &&
@@ -119,9 +147,9 @@ export function SyncPanel({
                   </Text>
                 )}
               {change.action === "conflict" && (
-                <View accessibilityRole="radiogroup" accessibilityLabel={`${change.name} 충돌 해결`} style={{ gap: 8 }}>
+                <View accessibilityRole="radiogroup" accessibilityLabel={`${change.name} 충돌 해결`} style={{ gap: 8, flexDirection: compact ? "column" : "row" }}>
                   {(["local", "remote"] as const).map((choice) => (
-                    <View key={choice}>
+                    <View key={choice} style={!compact && { flex: 1 }}>
                       {option(choiceLabel(change, choice), choices.get(change.id) === choice, disabled, () =>
                         setChoices((previous) => new Map(previous).set(change.id, choice)),
                       )}
@@ -132,11 +160,10 @@ export function SyncPanel({
             </View>
           ))}
           <Text style={text}>
-            적용할 저장소: {target.url} · 브랜치: {target.branch}
+            적용 대상 · {target.url} ({target.branch})
           </Text>
           <Text style={muted}>
-            적용하면 시스템 프롬프트와 메모를 포함한 프로필 내용이 Git 저장소로 전송되고 커밋 기록에 남을 수 있습니다. 비공개
-            저장소라도 접근 권한이 있는 사람은 볼 수 있으니 민감한 내용이 없는지 확인하세요.
+            변경 전 이 호스트에 자동 백업합니다. 시스템 프롬프트와 메모가 Git 기록에 남아 저장소 접근자가 볼 수 있으니 민감한 내용이 없는지 확인하세요.
           </Text>
           {deletions > 0 && <Text style={danger}>프로필 {deletions}개가 삭제됩니다.</Text>}
           {unresolved > 0 && <Text style={muted}>충돌 {unresolved}개를 더 선택해야 적용할 수 있습니다.</Text>}
@@ -144,6 +171,7 @@ export function SyncPanel({
             apply.isPending ? "적용 중…" : changes.length ? `확인하고 ${changes.length}개 적용` : "확인하고 기준 저장",
             disabled || unresolved > 0,
             () => apply.mutate({ token: preview.data.token, resolutions }),
+            "primary",
           )}
         </>
       )}

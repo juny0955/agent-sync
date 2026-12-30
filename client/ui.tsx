@@ -30,30 +30,43 @@ export interface PanelProps {
   onFinished: (notice: Notice) => void;
 }
 
+export const row = {
+  flexDirection: "row", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 10,
+} as const;
+
 export function createUi({ colors, fontSize }: PluginScreenProps["theme"]) {
   return {
-    text: { color: colors.foreground },
-    muted: { color: colors.foregroundMuted },
+    text: { color: colors.foreground, fontSize: fontSize?.base ?? 14 },
+    muted: { color: colors.foregroundMuted, fontSize: fontSize?.sm ?? 13 },
     danger: { color: colors.statusDanger },
     success: { color: colors.statusSuccess },
-    heading: { color: colors.foreground, fontSize: fontSize?.lg ?? 18, fontWeight: "600" as const },
-    card: { gap: 8, padding: 10, borderRadius: 8, borderWidth: 1, borderColor: colors.border },
-    button: (label: string, disabled: boolean, onPress: () => void) => (
+    heading: { color: colors.foreground, fontSize: fontSize?.lg ?? 16, fontWeight: "600" as const },
+    card: { gap: 12, padding: 16, borderRadius: 12, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface1 },
+    divider: { borderTopWidth: 1, borderColor: colors.border, paddingTop: 12 },
+    button: (label: string, disabled: boolean, onPress: () => void, kind: "primary" | "secondary" | "quiet" = "secondary") => (
       <Pressable
         accessibilityRole="button"
         accessibilityState={{ disabled }}
         disabled={disabled}
         onPress={onPress}
-        style={{
-          alignSelf: "flex-start",
-          paddingVertical: 10,
-          paddingHorizontal: 14,
+        hitSlop={4}
+        style={({ pressed }) => ({
+          maxWidth: "100%",
+          minHeight: 36,
+          justifyContent: "center",
+          paddingVertical: 8,
+          paddingHorizontal: kind === "quiet" ? 4 : 13,
           borderRadius: 8,
-          backgroundColor: colors.accent,
-          opacity: disabled ? 0.5 : 1,
-        }}
+          borderWidth: kind === "secondary" ? 1 : 0,
+          borderColor: colors.border,
+          backgroundColor: kind === "primary" ? colors.accent : kind === "secondary" ? colors.surface2 : "transparent",
+          opacity: disabled ? 0.5 : pressed ? 0.7 : 1,
+        })}
       >
-        <Text style={{ color: colors.accentForeground }}>{label}</Text>
+        <Text style={{
+          color: kind === "primary" ? colors.accentForeground : colors.foreground,
+          fontSize: fontSize?.sm ?? 13, fontWeight: "500", textAlign: "center",
+        }}>{label}</Text>
       </Pressable>
     ),
     option: (label: string, checked: boolean, disabled: boolean, onPress: () => void) => (
@@ -63,11 +76,11 @@ export function createUi({ colors, fontSize }: PluginScreenProps["theme"]) {
         disabled={disabled}
         onPress={onPress}
         style={{
-          padding: 10,
+          padding: 12,
           borderRadius: 8,
           borderWidth: 1,
           borderColor: checked ? colors.accent : colors.border,
-          backgroundColor: colors.surface1,
+          backgroundColor: checked ? colors.surface2 : colors.surface1,
           opacity: disabled ? 0.5 : 1,
         }}
       >

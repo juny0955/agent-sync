@@ -13,8 +13,8 @@ import { backupProfiles } from "./protection";
 import { applySync, previewSync, SyncError } from "./sync";
 
 const messages = {
-  conflict: "충돌로 자동 동기화를 일시정지했습니다. 수동 동기화에서 검토하고 적용해 주세요.",
-  deletion: "삭제로 자동 동기화를 일시정지했습니다. 수동 동기화에서 검토하고 적용해 주세요.",
+  conflict: "충돌로 자동 동기화를 일시정지했습니다. 동기화 탭에서 충돌을 해결해 주세요.",
+  deletion: "삭제로 자동 동기화를 일시정지했습니다. 동기화 탭에서 삭제 내역을 검토해 주세요.",
   error: "자동 동기화에 실패했습니다. 다음 주기에 다시 시도합니다.",
 };
 const schema = z.object({
