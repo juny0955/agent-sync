@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
-import { commitAndPush, connectGit, prepareCheckout, readGitSettings, registerGit, validateGitSettings } from "../server/git";
+import { connectGit, readGitSettings, registerGit, validateGitSettings, withRemoteProfiles } from "../server/git";
 import { connectGitRpc, getGitSettingsRpc } from "../shared/git";
 
 const originalEnv = { ...process.env };
@@ -109,11 +109,9 @@ test("core.sshCommand 설정을 유지한다", async () => {
   assert.match(readFileSync(join(root, "ssh.log"), "utf8"), /-oBatchMode=yes/);
 });
 
-test("연결 오류를 구별하고 기존 설정과 작업을 보존한다", async () => {
+test("연결 오류를 구별하고 기존 설정을 보존한다", async () => {
   await connectGit(dataDir, settings);
   seed({ "a.txt": "1" });
-  const checkout = await prepareCheckout(dataDir, settings);
-  writeFileSync(join(checkout, "draft.txt"), "작업 중");
 
   await assert.rejects(connectGit(dataDir, { ...settings, branch: "none" }), code("branch"));
   await assert.rejects(connectGit(dataDir, { ...settings, url: settings.url + "-none" }), code("not_found"));
@@ -135,8 +133,7 @@ test("연결 오류를 구별하고 기존 설정과 작업을 보존한다", as
   await assert.rejects(connectGit(dataDir, settings, 300), code("timeout"));
 
   assert.deepEqual(await readGitSettings(dataDir), settings);
-  assert.equal(readFileSync(join(checkout, "draft.txt"), "utf8"), "작업 중");
-  assert.deepEqual(readdirSync(dataDir).sort(), ["checkouts", "git.json"]);
+  assert.deepEqual(readdirSync(dataDir), ["git.json"]);
 });
 
 test("Git이 없거나 설정이 손상되면 구별되는 오류를 낸다", async () => {
@@ -146,43 +143,60 @@ test("Git이 없거나 설정이 손상되면 구별되는 오류를 낸다", as
   await assert.rejects(connectGit(dataDir, settings), code("missing_git"));
 });
 
-test("빈 원격에 첫 push를 하고 이후 변경을 가져온다", async () => {
-  await assert.rejects(commitAndPush(dataDir, settings, "x"), code("checkout"));
-  const checkout = await prepareCheckout(dataDir, settings);
-  await commitAndPush(dataDir, settings, "변경 없음");
-  assert.equal(run(bare, "for-each-ref"), "");
+const file = (char: string) => `profiles/${char.repeat(64)}.json`;
 
-  writeFileSync(join(checkout, "a.txt"), "1");
-  await commitAndPush(dataDir, settings, "첫 동기화");
-  assert.equal(run(bare, "show", "main:a.txt"), "1");
-  await commitAndPush(dataDir, settings, "변경 없음");
-  assert.equal(run(bare, "rev-list", "--count", "main").trim(), "1");
-
-  seed({ "b.txt": "2" });
-  assert.equal(await prepareCheckout(dataDir, settings), checkout);
-  assert.equal(readFileSync(join(checkout, "b.txt"), "utf8"), "2");
+test("profiles/만 바꿔 push하고 다른 파일과 이력을 보존한다", async () => {
+  const text = '{"이름":"가"}\r\n';
+  await withRemoteProfiles(dataDir, settings, async (remote) => {
+    assert.deepEqual([remote.head, remote.files, await remote.isCurrent()], [null, [], true]);
+    await remote.push([{ path: file("a"), content: "가\n" }, { path: file("b"), content: "b" }], "첫 동기화");
+    assert.equal(await remote.isCurrent(), false);
+  });
+  seed({ ".gitattributes": "* text eol=lf\n", "keep.txt": "1\r\n" });
+  const kept = run(bare, "rev-parse", "main:keep.txt");
+  await withRemoteProfiles(dataDir, settings, async (remote) => {
+    assert.deepEqual(remote.files, [{ path: file("a"), content: "가\n" }, { path: file("b"), content: "b" }]);
+    await remote.push([{ path: file("a"), content: null }, { path: file("c"), content: text }], "변경");
+  });
+  assert.equal(run(bare, "show", `main:${file("c")}`), text);
+  assert.deepEqual(run(bare, "ls-tree", "-r", "--name-only", "main").trim().split("\n"), [".gitattributes", "keep.txt", file("b"), file("c")]);
+  assert.equal(run(bare, "rev-parse", "main:keep.txt"), kept);
+  assert.equal(run(bare, "rev-list", "--count", "main").trim(), "3");
+  assert.deepEqual(readdirSync(dataDir), []);
 });
 
-test("원격이 앞서면 강제로 덮어쓰지 않고 로컬 커밋을 보존한다", async () => {
+test("원격이 앞서면 덮어쓰지 않고, 실패한 커밋이 재시도를 막지 않는다", async () => {
   seed({ "a.txt": "1" });
-  const checkout = await prepareCheckout(dataDir, settings);
-  seed({ "a.txt": "remote" });
-  writeFileSync(join(checkout, "a.txt"), "local");
-  await assert.rejects(prepareCheckout(dataDir, settings), code("conflict"));
-  await assert.rejects(commitAndPush(dataDir, settings, "local"), code("conflict"));
-  await assert.rejects(prepareCheckout(dataDir, settings), code("conflict"));
+  await assert.rejects(
+    withRemoteProfiles(dataDir, settings, async (remote) => {
+      seed({ "a.txt": "remote" });
+      await remote.push([{ path: file("a"), content: "x" }], "x");
+    }),
+    code("conflict"),
+  );
   assert.equal(run(bare, "show", "main:a.txt"), "remote");
-  assert.equal(run(checkout, "show", "HEAD:a.txt"), "local");
+  assert.deepEqual(readdirSync(dataDir), []);
+  await withRemoteProfiles(dataDir, settings, (remote) => remote.push([{ path: file("a"), content: "x" }], "x"));
+  assert.equal(run(bare, "show", `main:${file("a")}`), "x");
+  await assert.rejects(withRemoteProfiles(dataDir, { ...settings, url: settings.url + "-none" }, async () => {}), code("not_found"));
 });
 
-test("브랜치별 checkout을 분리하고 clone 실패 시 남기지 않는다", async () => {
-  seed({ "a.txt": "1" });
-  seed({ "a.txt": "2" }, "dev");
-  const main = await prepareCheckout(dataDir, settings);
-  const dev = await prepareCheckout(dataDir, { ...settings, branch: "dev" });
-  assert.notEqual(main, dev);
-  assert.equal(readFileSync(join(dev, "a.txt"), "utf8"), "2");
-  await assert.rejects(prepareCheckout(dataDir, { ...settings, url: settings.url + "-none" }), code("not_found"));
-  assert.equal(readdirSync(join(dataDir, "checkouts")).length, 2);
-  assert.ok(existsSync(main));
+test("profiles/의 심볼릭 링크와 예상 밖 파일을 거부한다", async () => {
+  const cases: ((work: string) => void)[] = [
+    (work) => symlinkSync("/etc", join(work, "profiles")),
+    (work) => writeFileSync(join(work, "profiles"), "x"),
+    (work) => (mkdirSync(join(work, "profiles")), symlinkSync("/etc/passwd", join(work, file("a")))),
+    (work) => (mkdirSync(join(work, "profiles")), writeFileSync(join(work, "profiles/other.txt"), "x")),
+    (work) => (mkdirSync(join(work, "profiles")), writeFileSync(join(work, file("a")), Buffer.from([0xff, 0xfe]))),
+  ];
+  for (const [index, prepare] of cases.entries()) {
+    const branch = `case-${index}`;
+    const work = mkdtempSync(join(root, "bad-"));
+    run(work, "init", "-q", "-b", branch);
+    prepare(work);
+    run(work, "add", "-A");
+    run(work, "commit", "-qm", "x");
+    run(work, "push", "-q", bare, branch);
+    await assert.rejects(withRemoteProfiles(dataDir, { ...settings, branch }, async () => {}), code("content"), branch);
+  }
 });

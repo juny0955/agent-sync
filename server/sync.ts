@@ -1,0 +1,227 @@
+import { createHash, randomUUID } from "node:crypto";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import type { PluginServerContext } from "@getpaseo/plugin/server";
+import { z } from "zod";
+import type { GitSettings } from "../shared/git";
+import { applySyncRpc, previewSyncRpc, SYNC_ERROR_MESSAGES as MESSAGES, type SyncChange } from "../shared/sync";
+import { GitError, MAX_PROFILES_BYTES, readGitSettings, withRemoteProfiles, type RemoteFile } from "./git";
+import { withProfileLock } from "./operation";
+import {
+  applyProfileChanges,
+  deserializeProfile,
+  profileFilePath,
+  ProfileSyncError,
+  readProfiles,
+  serializeProfile,
+  type SyncProfile,
+} from "./profiles";
+
+type Paseo = Pick<PluginServerContext["paseo"], "config">;
+type Backup = (dataDir: string, profiles: SyncProfile[]) => Promise<void>;
+type Resolution = { id: string; choice: "local" | "remote" };
+type Side = Map<string, { profile: SyncProfile; content: string }>;
+/** 마지막 성공 시점의 프로필 ID별 내용 해시. */
+type Base = Map<string, string>;
+
+export class SyncError extends Error {
+  constructor(readonly code: keyof typeof MESSAGES) {
+    super(MESSAGES[code]);
+    this.name = "SyncError";
+  }
+}
+
+const hash = (text: string) => createHash("sha256").update(text).digest("hex");
+
+function toSide(profiles: unknown[]): Side {
+  return new Map(
+    profiles.map((input) => {
+      const { content } = serializeProfile(input);
+      const profile = JSON.parse(content) as SyncProfile;
+      return [profile.id, { profile, content }];
+    }),
+  );
+}
+
+/** 한도를 넘는 상태를 적용하면 다음 동기화에서 백업할 수 없으므로 읽을 때와 합친 뒤 모두 확인한다. */
+function assertSize(side: Side): Side {
+  let total = 0;
+  for (const { content } of side.values()) total += Buffer.byteLength(content);
+  if (total > MAX_PROFILES_BYTES) throw new SyncError("too_large");
+  return side;
+}
+
+async function readLocal(paseo: Paseo): Promise<Side> {
+  try {
+    return assertSize(toSide(await readProfiles(paseo)));
+  } catch (error) {
+    throw error instanceof ProfileSyncError ? new SyncError("local") : error;
+  }
+}
+
+function parseRemote(files: RemoteFile[]): Side {
+  try {
+    return assertSize(toSide(files.map(({ path, content }) => deserializeProfile(path, content))));
+  } catch (error) {
+    throw error instanceof ProfileSyncError ? new SyncError("remote") : error;
+  }
+}
+
+const basePath = (dataDir: string, { url, branch }: GitSettings) =>
+  join(dataDir, "sync-base", `${hash(`${url}\n${branch}`)}.json`);
+
+async function readBase(dataDir: string, settings: GitSettings): Promise<Base> {
+  let text: string;
+  try {
+    text = await readFile(basePath(dataDir, settings), "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return new Map();
+    throw error;
+  }
+  try {
+    return new Map(z.array(z.tuple([z.string(), z.string()])).parse(JSON.parse(text)));
+  } catch {
+    // 기준이 손상되면 첫 동기화로 본다. 삭제는 일어나지 않고 서로 다른 내용은 충돌이 된다.
+    return new Map();
+  }
+}
+
+async function writeBase(dataDir: string, settings: GitSettings, merged: Side) {
+  const target = basePath(dataDir, settings);
+  const pending = `${target}.${randomUUID()}`;
+  await mkdir(join(dataDir, "sync-base"), { recursive: true, mode: 0o700 });
+  try {
+    await writeFile(pending, JSON.stringify(Array.from(merged, ([id, { content }]) => [id, hash(content)])), { mode: 0o600 });
+    await rename(pending, target);
+  } finally {
+    await rm(pending, { force: true });
+  }
+}
+
+function compare(local: Side, remote: Side, base: Base): SyncChange[] {
+  return [...new Set([...local.keys(), ...remote.keys()])].flatMap((id) => {
+    const l = local.get(id);
+    const r = remote.get(id);
+    if (l?.content === r?.content) return [];
+    const before = base.get(id);
+    let action: SyncChange["action"] = "conflict";
+    if ((l && hash(l.content)) === before) action = r ? "download" : "deleteLocal";
+    else if ((r && hash(r.content)) === before) action = l ? "upload" : "deleteRemote";
+    const localName = l?.profile.name ?? null;
+    const remoteName = r?.profile.name ?? null;
+    return [{ id, name: localName ?? remoteName ?? "", action, localName, remoteName }];
+  });
+}
+
+/** 비교에 쓰인 모든 상태를 묶는다. 하나라도 바뀌면 토큰이 달라진다. */
+function snapshotToken(settings: GitSettings, head: string | null, local: Side, base: Base): string {
+  const contents = Array.from(local, ([id, { content }]) => [id, content]).sort(([a], [b]) => (a < b ? -1 : 1));
+  return hash(JSON.stringify([settings.url, settings.branch, head, contents, [...base]]));
+}
+
+async function readState(dataDir: string, paseo: Paseo, settings: GitSettings, head: string | null) {
+  const local = await readLocal(paseo);
+  // 원격 브랜치가 사라졌으면 모두 삭제된 것으로 보지 않고 첫 동기화로 다룬다.
+  const base = head === null ? new Map<string, string>() : await readBase(dataDir, settings);
+  return { local, base, token: snapshotToken(settings, head, local, base) };
+}
+
+export async function previewSync(dataDir: string, paseo: Paseo): Promise<{ token: string; changes: SyncChange[] }> {
+  const settings = await readGitSettings(dataDir);
+  return withRemoteProfiles(dataDir, settings, async ({ head, files }) => {
+    const { local, base, token } = await readState(dataDir, paseo, settings, head);
+    return { token, changes: compare(local, parseRemote(files), base) };
+  });
+}
+
+/** 충돌은 하나도 빠짐없이 선택되어야 하고, 충돌이 아닌 프로필은 선택할 수 없다. */
+function resolve(changes: SyncChange[], resolutions: Resolution[]): Map<string, "local" | "remote"> {
+  const choices = new Map(resolutions.map(({ id, choice }) => [id, choice]));
+  const conflicts = changes.filter(({ action }) => action === "conflict");
+  if (resolutions.length !== conflicts.length || conflicts.some(({ id }) => !choices.has(id))) {
+    throw new SyncError("resolution");
+  }
+  return new Map(
+    changes.map(({ id, action }) => [
+      id,
+      choices.get(id) ?? (action === "upload" || action === "deleteRemote" ? "local" : "remote"),
+    ]),
+  );
+}
+
+export async function applySync(
+  dataDir: string,
+  paseo: Paseo,
+  backup: Backup,
+  { token, resolutions }: { token: string; resolutions: Resolution[] },
+): Promise<{ count: number }> {
+  const settings = await readGitSettings(dataDir);
+  return withRemoteProfiles(dataDir, settings, async (repo) => {
+    const { local, base, token: current } = await readState(dataDir, paseo, settings, repo.head);
+    if (current !== token) throw new SyncError("stale");
+    const remote = parseRemote(repo.files);
+    const changes = compare(local, remote, base);
+    const winners = resolve(changes, resolutions);
+    const merged: Side = new Map();
+    for (const id of new Set([...local.keys(), ...remote.keys()])) {
+      const entry = (winners.get(id) === "remote" ? remote : local).get(id);
+      if (entry) merged.set(id, entry);
+    }
+    assertSize(merged);
+
+    if (changes.length > 0) {
+      await backup(dataDir, Array.from(local.values(), ({ profile }) => profile)).catch(() => {
+        throw new SyncError("backup");
+      });
+    }
+
+    // 백업하는 동안 바뀌었을 수 있으므로 쓰기 직전에 다시 확인한다.
+    const latest = await readGitSettings(dataDir);
+    const remoteCurrent = await repo.isCurrent();
+    if (!remoteCurrent || (await readState(dataDir, paseo, latest, repo.head)).token !== token) throw new SyncError("stale");
+
+    const uploads = changes.filter(({ id }) => winners.get(id) === "local");
+    const downloads = changes.filter(({ id }) => winners.get(id) === "remote");
+    // push를 먼저 한다. 거부되면 로컬은 그대로이고, 이후 로컬 적용이 실패해도 남은 변경은 다음 미리보기에 다시 나온다.
+    if (uploads.length > 0) {
+      const files = uploads.map(({ id }) => ({ path: profileFilePath(id), content: local.get(id)?.content ?? null }));
+      await repo.push(files, "Paseo 프로필 동기화").catch((error: unknown) => {
+        if (!(error instanceof GitError)) throw error;
+        if (error.code === "conflict") throw new SyncError("stale");
+        // 응답을 못 받았으면 원격에 반영됐는지 알 수 없다.
+        throw ["timeout", "network", "unknown"].includes(error.code) ? new SyncError("partial") : error;
+      });
+    }
+    await applyProfileChanges(
+      paseo,
+      downloads.map(({ id }) => ({ id, expected: local.get(id)?.profile ?? null, next: remote.get(id)?.profile ?? null })),
+    ).catch((error: unknown) => {
+      // unverified를 뺀 ProfileSyncError는 데몬에 쓰기 전에 난다. push도 없었다면 바뀐 것이 없다.
+      const untouched = uploads.length === 0 && error instanceof ProfileSyncError && error.code !== "unverified";
+      throw untouched ? error : new SyncError("partial");
+    });
+
+    await writeBase(dataDir, settings, merged).catch(() => {
+      throw new SyncError("partial");
+    });
+    return { count: changes.length };
+  });
+}
+
+/** 고정 문구만 내보낸다. 프로필, 데몬, 파일 시스템 오류에는 ID나 필드명, 내용이 섞일 수 있다. */
+async function safely<T>(task: () => Promise<T>): Promise<T> {
+  try {
+    return await task();
+  } catch (error) {
+    if (error instanceof SyncError || error instanceof GitError) throw error;
+    if (error instanceof ProfileSyncError) throw new SyncError(error.code === "stale" ? "stale" : "unsupported");
+    throw new SyncError("unknown");
+  }
+}
+
+export function registerSync(server: PluginServerContext, backup: Backup): void {
+  server.handle(previewSyncRpc, (_, { paseo }) => safely(() => previewSync(server.dataDir, paseo)));
+  server.handle(applySyncRpc, (input, { paseo }) =>
+    withProfileLock(() => safely(() => applySync(server.dataDir, paseo, backup, input))),
+  );
+}
