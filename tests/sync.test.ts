@@ -351,5 +351,7 @@ test("push 중 편집된 로컬 프로필은 보존하고 기준을 확정하지
   };
   await assert.rejects(b.sync(), fails(MESSAGES.partial));
   assert.deepEqual(b.names(), { 2: "edited" });
-  assert.deepEqual(readdirSync(b.dataDir), ["git.json"]);
+  assert.deepEqual(readdirSync(b.dataDir).sort(), ["git.json", "history.json"]);
+  const { entries } = JSON.parse(readFileSync(join(b.dataDir, "history.json"), "utf8"));
+  assert.equal(entries[0].result, "unverified");
 });
