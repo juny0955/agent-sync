@@ -1,4 +1,4 @@
-import { useRpc } from "@getpaseo/plugin/client";
+import { defineTranslations, useRpc, useTranslation } from "@getpaseo/plugin/client";
 import { Icon, ProviderIcon, SettingsCard } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { useState } from "react";
@@ -8,15 +8,72 @@ import type { GitSettings } from "../shared/git";
 import { getSelectionRpc, listRemoteProfilesRpc, setSelectionRpc, type Selection } from "../shared/selection";
 import { createUi, operationKey, row, safeErrorText, type PanelProps } from "./ui";
 
+const messages = defineTranslations({
+  resources: {
+    en: {
+      host: "This host",
+      both: "Host and repository",
+      repository: "Repository",
+      missing: "Not found",
+      title: "Profiles to sync on this host",
+      loading: "Loading…",
+      refresh: "Refresh",
+      selectionError: "Couldn’t load the sync selection. Refresh to try again.",
+      all: "All, including new profiles",
+      selectedOnly: "Selected only",
+      selected: "{{count}} selected · ",
+      exclude: "Excluded profiles stay on the host and in the repository.",
+      localError: "Couldn’t load local profiles. Check the host connection and permissions.",
+      settingsError: "Couldn’t verify the Git settings.",
+      remoteError: "Couldn’t list profiles in the repository.",
+      localHint: "You can still select local profiles.",
+      empty: "No profiles to show.",
+      edit: "Edit profiles in Paseo settings.",
+      disableAuto: "Saving turns off auto-sync on this host.",
+      saveError: "Couldn’t confirm the save. Cancel to check the latest selection.",
+      cancel: "Cancel",
+      saving: "Saving…",
+      save: "Save",
+      saved: "Sync selection saved.",
+    },
+    ko: {
+      host: "이 호스트",
+      both: "호스트와 저장소",
+      repository: "저장소",
+      missing: "목록에서 찾을 수 없음",
+      title: "이 호스트의 동기화 대상",
+      loading: "조회 중…",
+      refresh: "새로고침",
+      selectionError: "동기화 범위를 불러오지 못했습니다. 새로고침해 주세요.",
+      all: "전체 (새 프로필 포함)",
+      selectedOnly: "선택한 것만",
+      selected: "{{count}}개 선택 · ",
+      exclude: "제외해도 호스트와 저장소에서 삭제되지 않습니다.",
+      localError: "로컬 프로필을 조회하지 못했습니다. 호스트 연결과 권한을 확인하세요.",
+      settingsError: "Git 연결 정보를 확인하지 못했습니다.",
+      remoteError: "저장소 목록을 조회하지 못했습니다.",
+      localHint: "로컬 프로필은 선택할 수 있습니다.",
+      empty: "표시할 프로필이 없습니다.",
+      edit: "프로필은 Paseo 설정에서 편집할 수 있습니다.",
+      disableAuto: "저장하면 이 호스트의 자동 동기화가 꺼집니다.",
+      saveError: "저장 결과를 확인하지 못했습니다. 취소 후 최신 범위를 확인하세요.",
+      cancel: "취소",
+      saving: "저장 중…",
+      save: "저장",
+      saved: "동기화 대상을 저장했습니다.",
+    },
+  },
+});
+
 const selectionKey = (hostId: string) => ["paseo-sync", "selection", hostId];
 
-export function useSelection(hostId: string, tab: string) {
+export function useSelection(hostId: string, enabled: boolean) {
   const get = useRpc(getSelectionRpc);
   return useQuery({
     queryKey: selectionKey(hostId),
     queryFn: () => get({}),
     refetchInterval: 5000,
-    enabled: tab === "동기화" || tab === "프로필",
+    enabled,
     retry: false,
   });
 }
@@ -32,6 +89,7 @@ type Props = Pick<PanelProps, "theme" | "hostId" | "busy"> & {
 
 export function ProfilePanel({ theme, hostId, busy, profiles, selection, target, settingsError, refresh }: Props) {
   const { text, muted, danger, success, heading, card, button, option } = createUi(theme);
+  const { t, locale } = useTranslation(messages);
   const client = useQueryClient();
   const listRemote = useRpc(listRemoteProfilesRpc);
   const remote = useQuery({
@@ -65,14 +123,14 @@ export function ProfilePanel({ theme, hostId, busy, profiles, selection, target,
       next.every(id => expected.includes(id)));
     setDraft(unchanged ? undefined : { ids: next, expected });
   }
-  const items = new Map((profiles.data?.profiles ?? []).map(p => [p.id, { ...p, source: "이 호스트" }]));
+  const items = new Map((profiles.data?.profiles ?? []).map(p => [p.id, { ...p, source: t("host") }]));
   for (const p of remote.data?.profiles ?? []) {
     const local = items.get(p.id);
-    if (local) local.source = "호스트와 저장소";
-    else items.set(p.id, { ...p, source: "저장소" });
+    if (local) local.source = t("both");
+    else items.set(p.id, { ...p, source: t("repository") });
   }
   for (const id of new Set([...(draft?.expected ?? []), ...selected])) {
-    if (!items.has(id)) items.set(id, { id, name: id, provider: "", source: "목록에서 찾을 수 없음" });
+    if (!items.has(id)) items.set(id, { id, name: id, provider: "", source: t("missing") });
   }
   const fetching = profiles.isFetching || remote.isFetching || selection.isFetching;
   function reload() {
@@ -85,20 +143,20 @@ export function ProfilePanel({ theme, hostId, busy, profiles, selection, target,
   return (
     <View style={{ gap: 12 }}>
       <View style={row}>
-        <Text accessibilityRole="header" style={heading}>이 호스트의 동기화 대상</Text>
-        {button(fetching ? "조회 중…" : "새로고침", busy || fetching, reload, "quiet")}
+        <Text accessibilityRole="header" style={heading}>{t("title")}</Text>
+        {button(fetching ? t("loading") : t("refresh"), busy || fetching, reload, "quiet")}
       </View>
-      {selection.isError && <Text style={danger}>동기화 범위를 불러오지 못했습니다. 새로고침해 주세요.</Text>}
+      {selection.isError && <Text style={danger}>{t("selectionError")}</Text>}
       <View style={card}>
         <View style={row}>
-          {option("전체 (새 프로필 포함)", ids === null, disabled, () => ids !== null && edit(null))}
-          {option("선택한 것만", Array.isArray(ids), disabled, () => ids === null && edit(draft?.expected ?? []))}
+          {option(t("all"), ids === null, disabled, () => ids !== null && edit(null))}
+          {option(t("selectedOnly"), Array.isArray(ids), disabled, () => ids === null && edit(draft?.expected ?? []))}
         </View>
-        <Text style={muted}>{Array.isArray(ids) && `${ids.length}개 선택 · `}제외해도 호스트와 저장소에서 삭제되지 않습니다.</Text>
+        <Text style={muted}>{Array.isArray(ids) && t("selected", { count: ids.length })}{t("exclude")}</Text>
       </View>
-      {profiles.isError && <Text style={danger}>로컬 프로필을 조회하지 못했습니다. 호스트 연결과 권한을 확인하세요.</Text>}
-      {settingsError && <Text style={danger}>Git 연결 정보를 확인하지 못했습니다.</Text>}
-      {remote.isError && <Text style={danger}>{safeErrorText(remote.error, "저장소 목록을 조회하지 못했습니다.")} 로컬 프로필은 선택할 수 있습니다.</Text>}
+      {profiles.isError && <Text style={danger}>{t("localError")}</Text>}
+      {settingsError && <Text style={danger}>{t("settingsError")}</Text>}
+      {remote.isError && <Text style={danger}>{safeErrorText(remote.error, t("remoteError"), locale)} {t("localHint")}</Text>}
       {items.size ? (
         <SettingsCard>
           {Array.from(items.values(), ({ id, name, provider, model, source }) => {
@@ -122,19 +180,19 @@ export function ProfilePanel({ theme, hostId, busy, profiles, selection, target,
             );
           })}
         </SettingsCard>
-      ) : !fetching && !profiles.isError && <Text style={muted}>표시할 프로필이 없습니다.</Text>}
-      <Text style={muted}>프로필은 Paseo 설정에서 편집할 수 있습니다.</Text>
+      ) : !fetching && !profiles.isError && <Text style={muted}>{t("empty")}</Text>}
+      <Text style={muted}>{t("edit")}</Text>
       {draft && (
         <View style={card}>
-          <Text style={text}>저장하면 이 호스트의 자동 동기화가 꺼집니다.</Text>
-          {save.isError && <Text accessibilityLiveRegion="polite" style={danger}>{safeErrorText(save.error, "저장 결과를 확인하지 못했습니다. 취소 후 최신 범위를 확인하세요.")}</Text>}
+          <Text style={text}>{t("disableAuto")}</Text>
+          {save.isError && <Text accessibilityLiveRegion="polite" style={danger}>{safeErrorText(save.error, t("saveError"), locale)}</Text>}
           <View style={row}>
-            {button("취소", save.isPending, () => { save.reset(); setDraft(undefined); }, "quiet")}
-            {button(save.isPending ? "저장 중…" : "저장", disabled, () => save.mutate(draft), "primary")}
+            {button(t("cancel"), save.isPending, () => { save.reset(); setDraft(undefined); }, "quiet")}
+            {button(save.isPending ? t("saving") : t("save"), disabled, () => save.mutate(draft), "primary")}
           </View>
         </View>
       )}
-      {save.isSuccess && <Text accessibilityLiveRegion="polite" style={success}>동기화 대상을 저장했습니다.</Text>}
+      {save.isSuccess && <Text accessibilityLiveRegion="polite" style={success}>{t("saved")}</Text>}
     </View>
   );
 }

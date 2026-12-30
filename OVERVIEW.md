@@ -1,32 +1,39 @@
 # Paseo Sync
 
-Git을 통해 여러 호스트의 Paseo 에이전트 프로필을 수동 또는 자동으로 동기화하는 플러그인입니다.
+Sync Paseo agent profiles between hosts through a Git repository you control, manually or on a schedule, with per-host profile selection and local backups. The interface follows the Paseo app language, with Korean support and English as the default. Daemon notifications include both languages.
 
-사이드바에서 **Paseo Sync**를 엽니다. 사용하려면 호스트의 `daemon.manage` 권한이 필요합니다.
+## How it works
 
-- **설정 → Git 저장소**에서 연결합니다. 처음에는 동기화 탭에서도 연결할 수 있습니다. HTTPS 또는 SSH 주소를 입력하고 **연결 확인 및 저장**을 누릅니다. 연결 검사에 성공하면 저장합니다. 브랜치는 `main`으로 고정되며 비어 있지 않은 저장소에는 `main`이 있어야 합니다. 기존에 다른 브랜치를 썼다면 주소를 확인하고 다시 연결하세요. 그전에도 백업 복원은 가능합니다. 쓰기 권한을 확인해도 브랜치 보호 규칙이나 서버 훅으로 push가 거부될 수 있습니다. 주소에 토큰이나 비밀번호를 넣지 마세요.
-- **설정 → 다른 호스트에서 사용**을 누르면 저장된 주소가 화면 URL에 포함됩니다. 상단에서 다른 호스트를 선택하세요. 연결이 없으면 제안 주소가 입력됩니다. 주소를 확인하거나 수정한 뒤 **연결 확인 및 저장**을 누르세요. 기존 연결은 자동으로 바뀌지 않습니다. Git 인증은 각 데몬이 실행되는 머신에 설정하고 자동 동기화도 호스트마다 따로 동의하세요.
-- **프로필** 탭에서 호스트별 동기화 대상을 지정합니다. 기본은 새 프로필을 포함한 전체입니다. **선택한 것만**을 누르고 이 호스트와 저장소에서 필요한 프로필을 체크한 뒤 저장하세요. 제외해도 어느 쪽에서도 삭제되지 않습니다. 다시 선택한 프로필은 처음처럼 비교합니다. 범위를 변경하면 자동 동기화가 꺼집니다. 백업과 복원은 선택과 관계없이 호스트 전체에 적용됩니다.
-- **동기화** 탭의 **변경 내역 확인**으로 올리기, 가져오기, 삭제, 충돌을 먼저 봅니다. 충돌은 프로필마다 로컬이나 원격을 직접 골라야 하며, 한쪽에서 삭제된 프로필은 삭제를 고를 수도 있습니다. 확인한 뒤 설정이나 프로필이 바뀌면 적용하지 않으므로 다시 확인하세요. 변경이 없어도 적용하면 현재 상태를 다음 비교의 기준으로 저장합니다.
-- **백업** 탭에서 동기화나 복원 직전에 자동으로 저장한 백업을 볼 수 있습니다. **복원 검토**에서 추가, 변경, 삭제될 프로필을 확인하세요. 백업에 없는 프로필은 복원하면 삭제됩니다. 복원하면 자동 동기화가 꺼집니다. 복원은 현재 호스트만 바꾸지만, 이후 동기화하면 원격에도 반영될 수 있습니다.
+Each host compares its profiles with the `main` branch of your repository and with the state of its last successful sync.
 
-## 자동 동기화
+- **Manual sync** shows uploads, downloads, deletions, and conflicts for review before anything is applied. You pick a side for every conflict.
+- **Automatic sync** is off by default and is enabled separately on each host, after you consent to unattended transfer. It runs in the daemon every 1, 5, 15, 30, or 60 minutes (default 5) and applies changes in both directions without review. Any conflict or deletion pauses it until you review and apply. It notifies you about pauses and errors.
+- Each host syncs all profiles by default, including new profiles. In the **Profiles** tab, you can limit sync to selected profiles. Excluding a profile deletes nothing. Changing the selection or the repository turns automatic sync off.
 
-호스트마다 기본은 꺼짐이며 확인 간격은 5분입니다. 1분, 5분, 15분, 30분, 60분 중에서 고릅니다. **동기화** 탭에서 **자동 동기화 사용**을 누릅니다. 호스트와 저장된 Git 주소를 확인하고 시스템 프롬프트와 메모를 포함한 자동 전송에 동의하면 켜집니다. 켠 뒤에는 **확인 간격**에서 선택하면 바로 저장됩니다. 주소를 편집하는 동안에는 기존 설정이 유지되고, 다른 대상을 저장하면 자동 동기화가 꺼집니다.
+## Setup
 
-- 호스트가 주기마다 로컬과 원격을 비교해 양방향으로 변경을 적용합니다. 변경이 없으면 push하거나 백업하지 않습니다.
-- 충돌이나 삭제가 하나라도 있으면 모든 자동 적용을 일시정지합니다. **동기화** 탭의 **충돌 해결** 또는 **삭제 내역 검토**에서 전체 변경과 삭제 대상을 검토하고 충돌을 해결한 뒤 적용에 성공하면 재개합니다.
-- 오류가 나면 다음 주기에 다시 시도합니다. **동기화** 탭에서 현재 상태와 마지막 자동 확인 시각, 수동·자동을 합친 마지막 동기화 성공 시각을 확인할 수 있습니다. 상태 표시는 주기적으로 갱신되므로 실제 작업과 시차가 있을 수 있습니다.
-- 복원 결과를 원격에 반영하기 전에는 수동으로 변경 내역을 확인하세요. 자동 동기화를 다시 사용하려면 직접 켜야 합니다.
+- Each host needs Paseo 0.23.0 or later and Git.
+- A private repository used only for profiles, either empty or with a `main` branch. The plugin does not check that it is private.
+- An HTTPS or SSH address without embedded tokens or passwords. The daemon user on each host must already be able to read and push without a prompt (credential helper, or SSH key and known host). SSH support assumes OpenSSH.
+- Connect each host to the repository separately. A successful connection check does not guarantee that branch protection or server hooks will accept a push.
 
-## 데이터와 제한
+See the [repository README](https://github.com/juny0955/paseo-sync#readme) (Korean) for details.
 
-- 시스템 프롬프트와 메모를 포함한 프로필 내용이 연결한 Git 저장소로 전송되고 커밋 기록에 남을 수 있습니다. 비공개 저장소라도 접근 권한이 있는 사람은 볼 수 있습니다.
-- 선택한 로컬 프로필이나 저장소의 프로필에 API 키나 토큰처럼 보이는 값, 지원하지 않는 필드가 있으면 동기화를 중단합니다. 이 검사가 모든 비밀 정보를 찾아내지는 못합니다. 복원할 때는 그런 프로필을 그대로 둡니다.
-- 백업은 플러그인 데이터 폴더의 `backups/`에 암호화하지 않은 파일로 저장하며, 소유자만 읽을 수 있도록 권한을 제한합니다. Git으로 보내지 않습니다. 화면에는 최근 50개가 보이고, 기본 보존 기간은 무기한입니다. **백업** 탭에서 7일, 30일 또는 90일을 고르고 삭제에 동의하면 즉시, 플러그인 시작 시, 이후 매일 기간이 지난 백업을 영구 삭제합니다. 최신 정상 백업 1개와 읽을 수 없는 파일은 남깁니다.
-- **동기화 → 이력 보기**에서 이 호스트의 최근 100건을 확인합니다. 수동 적용과 자동 동기화, 복원의 시각·종류·결과·건수만 기록합니다. 변경 없는 자동 확인은 기록하지 않습니다.
-- 저장 직전과 직후에 프로필 목록을 확인하고, Git에 올릴 때는 검토한 커밋과 원격 브랜치가 일치해야 합니다. 마지막 조회와 저장 사이에 다른 곳에서 프로필을 편집하면 그 편집을 덮어쓸 수 있습니다. 동기화나 복원 중에는 Paseo 설정에서 프로필을 편집하지 마세요.
+## Data, permissions, and risks
 
-## 설치 환경
+Plugins are trusted, unsandboxed code that runs with the daemon user's access. Review the source before trusting it.
 
-각 호스트에 Paseo 0.23.0 이상과 Git이 필요합니다. 데몬 사용자로 비공개 프로필 저장소에 인증할 수 있어야 합니다. [설치 가이드](https://github.com/juny0955/paseo-sync#설치)에서 호스트별 준비 과정을 확인하세요.
+- Using the plugin requires `daemon.manage`.
+- The plugin reads and writes agent profiles on this host. It stores settings, sync state, history, and backups locally.
+- Selected profile contents, **including system prompts and notes**, go to your Git repository. Anyone with access can read them. Edited or deleted content stays in Git history.
+- Sync stops on values that look like API keys or tokens and on unsupported fields. It cannot detect every secret. If one is pushed, revoke it.
+- The plugin fetches the latest snapshot of the entire main branch, including excluded profiles. Sharing the repository address with another host puts it in the screen URL.
+- Avoid editing profiles during sync or restore. Concurrent edits can be overwritten. A failure can leave changes applied on one side only, so check the result and compare again.
+
+## Backups, restore, and history
+
+- A local backup is saved before a sync or restore changes anything. Backups cover the whole host regardless of selection, except profiles that cannot be synced. They are **not encrypted** (owner-only file permissions) and are never sent to Git. They are not an off-host backup.
+- **Restore deletes profiles that are not in the backup**, keeping those that cannot be synced. It turns automatic sync off, and a later sync can carry the restored state to the repository.
+- Backups are kept indefinitely by default. You can choose 7, 30, or 90 days per host. Older backups are then **permanently deleted**, immediately and on later cleanups, while the newest readable one is kept.
+- The list shows the latest 50 backups. History keeps the latest 100 results (time, type, outcome, and count only) on the host.
+- The 8 MiB limit applies to each side’s profile set, including excluded profiles.

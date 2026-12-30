@@ -1,18 +1,25 @@
 import type { AutoSyncStatus } from "../shared/auto";
 
 export const statuses = {
-  off: { title: "자동 동기화 꺼짐", icon: "Pause", color: "foregroundMuted" },
-  idle: { title: "자동 동기화 켜짐", icon: "Check", color: "statusSuccess" },
-  running: { title: "동기화 중…", icon: "RefreshCw", color: "foreground" },
-  conflict: { title: "프로필 충돌 발생", icon: "TriangleAlert", color: "statusWarning" },
-  deletion: { title: "삭제 예정 항목 있음", icon: "TriangleAlert", color: "statusWarning" },
-  error: { title: "자동 동기화 실패", icon: "CircleAlert", color: "statusDanger" },
+  off: { icon: "Pause", color: "foregroundMuted" },
+  idle: { icon: "Check", color: "statusSuccess" },
+  running: { icon: "RefreshCw", color: "foreground" },
+  conflict: { icon: "TriangleAlert", color: "statusWarning" },
+  deletion: { icon: "TriangleAlert", color: "statusWarning" },
+  error: { icon: "CircleAlert", color: "statusDanger" },
 } as const;
 
-export function reviewLabel(state: AutoSyncStatus["state"]) {
-  if (state === "conflict") return "충돌 해결";
-  if (state === "deletion") return "삭제 내역 검토";
-  return "변경 내역 확인";
+export const dashboard = {
+  en: { review: "Review changes", resolve: "Resolve conflicts", deletions: "Review deletions", today: "Today", never: "Never" },
+  ko: { review: "변경 내역 확인", resolve: "충돌 해결", deletions: "삭제 내역 검토", today: "오늘", never: "기록 없음" },
+};
+
+const english = (key: keyof typeof dashboard.en) => dashboard.en[key];
+
+export function reviewLabel(state: AutoSyncStatus["state"], t = english) {
+  if (state === "conflict") return t("resolve");
+  if (state === "deletion") return t("deletions");
+  return t("review");
 }
 
 // GitHub 외의 호스트와 포트는 같은 경로의 저장소를 구분할 수 있게 남긴다.
@@ -21,9 +28,9 @@ export function repositoryLabel(url: string) {
     .replace(/^github\.com(?:\/|:(?!\d+\/))/i, "").replace(/\.git$/, "") || url;
 }
 
-export function syncTime(timestamp: number | null) {
-  if (timestamp === null) return "기록 없음";
+export function syncTime(timestamp: number | null, locale = "en", t = english) {
+  if (timestamp === null) return t("never");
   const date = new Date(timestamp);
-  const day = date.toDateString() === new Date().toDateString() ? "오늘" : date.toLocaleDateString();
-  return `${day} ${date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}`;
+  const day = date.toDateString() === new Date().toDateString() ? t("today") : date.toLocaleDateString(locale);
+  return `${day} ${date.toLocaleTimeString(locale, { hour: "numeric", minute: "2-digit" })}`;
 }

@@ -14,10 +14,11 @@ import { ProfileBusyError, withProfileLock } from "./operation";
 import { backupProfiles } from "./protection";
 import { applySync, previewSync, readSelection, SyncError } from "./sync";
 
+// A daemon notification has one text body shared by all connected apps.
 const messages = {
-  conflict: "충돌로 자동 동기화를 일시정지했습니다. 동기화 탭에서 충돌을 해결해 주세요.",
-  deletion: "삭제로 자동 동기화를 일시정지했습니다. 동기화 탭에서 삭제 내역을 검토해 주세요.",
-  error: "자동 동기화에 실패했습니다. 다음 주기에 다시 시도합니다.",
+  conflict: "Auto-sync paused. Resolve conflicts in Sync. · 동기화 탭에서 충돌을 해결하세요.",
+  deletion: "Auto-sync paused. Review deletions in Sync. · 동기화 탭에서 삭제 내역을 검토하세요.",
+  error: "Auto-sync failed. Retrying at the next check. · 자동 동기화 실패로 다음 주기에 다시 시도합니다.",
 };
 const schema = z.object({
   target: gitSettingsSchema,

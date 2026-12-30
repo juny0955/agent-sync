@@ -1,5 +1,5 @@
 import type { PluginScreenProps } from "@getpaseo/plugin/client";
-import { useRpc } from "@getpaseo/plugin/client";
+import { defineTranslations, useRpc, useTranslation } from "@getpaseo/plugin/client";
 import { Icon, ScrollView } from "@getpaseo/plugin/client/ui";
 import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
@@ -14,7 +14,94 @@ import { HistoryPanel, historyKey } from "./history-panel";
 import { SyncPanel } from "./sync-panel";
 import { createUi, operationKey, row, safeErrorText, type Notice } from "./ui";
 
-const tabs = ["동기화", "프로필", "백업", "설정"] as const;
+const messages = defineTranslations({
+  resources: {
+    en: {
+      sync: "Sync",
+      profiles: "Profiles",
+      backups: "Backups",
+      settings: "Settings",
+      invalid: "Invalid repository suggestion.",
+      switchHost: "Select another host above.",
+      checkConnection: "Check the saved connection first.",
+      verify: "Check the URL and save it. Set up Git access and enable automatic sync separately on each host.",
+      different: "This host uses a different repository. Its connection will stay unchanged.",
+      same: "Same repository. Reconnect using main.",
+      already: "Already connected to this repository.",
+      loadFailed: "Could not load settings. Check the host connection and permissions.",
+      reload: "Reload settings",
+      loading: "Loading settings…",
+      checkingAuto: "Checking automatic sync…",
+      unavailable: "Sync and restore are unavailable until we can check automatic sync.",
+      retry: "Check again",
+      failed: "Unavailable",
+      checking: "Checking…",
+      all: "All profiles, including new ones",
+      manage: "Manage profiles",
+      repo: "Git repository",
+      connect: "Connect a Git repository",
+      done: "Done",
+      cancel: "Cancel",
+      legacy: "This branch is no longer supported. Reconnect using main.",
+      address: "Repository URL (HTTPS or SSH)",
+      main: "Only the main branch is supported. Keep tokens and passwords out of the URL.",
+      turnOff: "Saving a new repository turns off automatic sync. Current settings stay active until you save.",
+      connectFailed: "Could not connect or save. Check the URL, Git credentials and permissions on this host.",
+      save: "Test and save",
+      edit: "Edit",
+      shareWarning: "Sharing includes the repository address in the screen URL.",
+      share: "Use on another host",
+      connected: "Repository connected.",
+      suggested: "Suggested URL",
+      scope: "Sync scope",
+      selected_one: "{{count}} profile selected",
+      selected_other: "{{count}} profiles selected",
+    },
+    ko: {
+      sync: "동기화",
+      profiles: "프로필",
+      backups: "백업",
+      settings: "설정",
+      invalid: "유효하지 않은 저장소 제안입니다.",
+      switchHost: "상단에서 다른 호스트를 선택하세요.",
+      checkConnection: "저장된 연결을 확인해야 합니다.",
+      verify: "주소를 확인하고 저장하세요. 인증과 자동 동기화 동의는 호스트별로 필요합니다.",
+      different: "저장소가 다릅니다. 기존 연결을 유지합니다.",
+      same: "같은 주소입니다. main으로 다시 연결해 주세요.",
+      already: "이미 같은 저장소에 연결되어 있습니다.",
+      loadFailed: "저장값을 불러오지 못했습니다. 호스트 연결과 권한을 확인하세요.",
+      reload: "저장값 다시 불러오기",
+      loading: "저장값을 불러오는 중…",
+      checkingAuto: "자동 동기화 상태 확인 중…",
+      unavailable: "자동 동기화 상태를 확인할 수 없어 동기화와 복원을 잠시 막았습니다.",
+      retry: "상태 다시 확인",
+      failed: "조회 실패",
+      checking: "확인 중…",
+      all: "전체 (새 프로필 포함)",
+      manage: "프로필 관리",
+      repo: "Git 저장소",
+      connect: "Git 저장소 연결",
+      done: "완료",
+      cancel: "취소",
+      legacy: "기존 브랜치는 지원하지 않습니다. main으로 다시 연결해 주세요.",
+      address: "저장소 주소 (HTTPS 또는 SSH)",
+      main: "main 브랜치만 사용합니다. 주소에 토큰이나 비밀번호를 넣지 마세요.",
+      turnOff: "새 대상이 저장되면 자동 동기화가 꺼집니다. 그전까지는 기존 설정이 유지됩니다.",
+      connectFailed: "연결하거나 저장하지 못했습니다. 주소와 호스트의 Git 인증 설정, 권한을 확인하세요.",
+      save: "연결 확인 및 저장",
+      edit: "변경",
+      shareWarning: "공유할 때 저장소 주소가 화면 URL에 포함됩니다.",
+      share: "다른 호스트에서 사용",
+      connected: "저장소를 연결했습니다.",
+      suggested: "제안 주소",
+      scope: "동기화 대상",
+      selected_one: "프로필 {{count}}개 선택",
+      selected_other: "프로필 {{count}}개 선택",
+    },
+  },
+});
+
+const tabs = ["sync", "profiles", "backups", "settings"] as const;
 type Tab = typeof tabs[number];
 
 function shareable(url: string) {
@@ -27,8 +114,9 @@ export function SyncScreen(props: PluginScreenProps) {
 }
 
 function SyncForm({ theme, layout, host, params, openScreen }: PluginScreenProps) {
+  const { t, locale } = useTranslation(messages);
   const { colors } = theme;
-  const [tab, setTab] = useState<Tab>("동기화");
+  const [tab, setTab] = useState<Tab>("sync");
   const queryClient = useQueryClient();
   const getSettings = useRpc(getGitSettingsRpc);
   const connectGit = useRpc(connectGitRpc);
@@ -68,6 +156,7 @@ function SyncForm({ theme, layout, host, params, openScreen }: PluginScreenProps
   // 저장소를 연결하거나 적용이 끝나면 revision을 올려 두 패널의 미리보기를 버린다.
   const [revision, setRevision] = useState(0);
   const [notice, setNotice] = useState<Notice | null>(null);
+  useEffect(() => setNotice(null), [locale]);
   const finish = (next: Notice | null) => {
     setNotice(next);
     setRevision((value) => value + 1);
@@ -107,7 +196,7 @@ function SyncForm({ theme, layout, host, params, openScreen }: PluginScreenProps
       await queryClient.cancelQueries({ queryKey: settingsKey });
       queryClient.setQueryData(settingsKey, { target: saved, auto: null });
       setUrlDraft(null);
-      setTab("동기화");
+      setTab("sync");
       if (sharing) clearParams();
       finish(null);
     },
@@ -116,12 +205,12 @@ function SyncForm({ theme, layout, host, params, openScreen }: PluginScreenProps
   const busy = settings.isLoading || (!settings.isFetchedAfterMount && settings.isFetching) || operating || auto?.state === "running";
   const actionsDisabled = busy || !auto;
   const edited = !!target?.url && url.trim() !== target.url;
-  const active = sharing ? "설정" : tab;
-  const selection = useSelection(host.id, active);
+  const active = sharing ? "settings" : tab;
+  const selection = useSelection(host.id, active === "sync" || active === "profiles");
   const ids = selection.data?.ids;
   const connected = !!target?.url && !legacy;
   const editing = !connected || urlDraft !== null || settings.isError;
-  const showGit = active === "설정" || (active === "동기화" && (!connected || settings.isError));
+  const showGit = active === "settings" || (active === "sync" && (!connected || settings.isError));
   function selectTab(next: Tab) {
     if (sharing) clearParams();
     if (sharing || connected) setUrlDraft(null);
@@ -132,12 +221,12 @@ function SyncForm({ theme, layout, host, params, openScreen }: PluginScreenProps
   const canShare = loaded && !legacy && urlDraft === null && !connect.isError && shareable(target.url);
 
   function sharingMessage() {
-    if (!valid) return "유효하지 않은 저장소 제안입니다.";
-    if (source) return "상단에서 다른 호스트를 선택하세요.";
-    if (!loaded) return "저장된 연결을 확인해야 합니다.";
-    if (!target.url) return "주소를 확인하고 저장하세요. 인증과 자동 동기화 동의는 호스트별로 필요합니다.";
-    if (target.url !== repository) return "저장소가 다릅니다. 기존 연결을 유지합니다.";
-    return legacy ? "같은 주소입니다. main으로 다시 연결해 주세요." : "이미 같은 저장소에 연결되어 있습니다.";
+    if (!valid) return t("invalid");
+    if (source) return t("switchHost");
+    if (!loaded) return t("checkConnection");
+    if (!target.url) return t("verify");
+    if (target.url !== repository) return t("different");
+    return legacy ? t("same") : t("already");
   }
 
   const { text, muted, danger, success, heading, card, button } = createUi(theme);
@@ -168,8 +257,8 @@ function SyncForm({ theme, layout, host, params, openScreen }: PluginScreenProps
               disabled={operating} onPress={() => { if (active !== name) selectTab(name); }}
               style={{ flexDirection: "row", alignItems: "center", gap: 5, minHeight: 44, minWidth: 44, justifyContent: "center", paddingHorizontal: 3,
                 borderBottomWidth: 2, borderColor: active === name ? colors.foreground : "transparent" }}>
-              <Text style={[text, active === name ? { fontWeight: "600" } : { color: colors.foregroundMuted }]}>{name}</Text>
-              {name === "프로필" && profiles.data && (
+              <Text style={[text, active === name ? { fontWeight: "600" } : { color: colors.foregroundMuted }]}>{t(name)}</Text>
+              {name === "profiles" && profiles.data && (
                 <Text style={[muted, { backgroundColor: colors.surface2, borderRadius: 6, paddingHorizontal: 6, paddingVertical: 2 }]}>
                   {profiles.data.profiles.length}
                 </Text>
@@ -181,47 +270,47 @@ function SyncForm({ theme, layout, host, params, openScreen }: PluginScreenProps
 
       <ScrollView key={active} style={{ flex: 1 }} keyboardShouldPersistTaps="handled"
         contentContainerStyle={[content, { gap: 20, paddingVertical: padding }]}>
-        {active !== "프로필" && !loaded && (
+        {active !== "profiles" && !loaded && (
           settings.isError ? (
             <View style={{ gap: 8 }}>
               <Text accessibilityLiveRegion="polite" style={danger}>
-                {safeErrorText(settings.error, "저장값을 불러오지 못했습니다. 호스트 연결과 권한을 확인하세요.")}
+                {safeErrorText(settings.error, t("loadFailed"), locale)}
               </Text>
-              {button("저장값 다시 불러오기", settings.isFetching, () => void settings.refetch())}
+              {button(t("reload"), settings.isFetching, () => void settings.refetch())}
             </View>
-          ) : <Text style={muted}>저장값을 불러오는 중…</Text>
+          ) : <Text style={muted}>{t("loading")}</Text>
         )}
-        {loaded && !auto && active !== "프로필" && (
+        {loaded && !auto && active !== "profiles" && (
           <View style={{ gap: 8 }}>
             <Text accessibilityLiveRegion="polite" style={muted}>
-              {settings.isFetching ? "자동 동기화 상태 확인 중…" : "자동 동기화 상태를 확인할 수 없어 동기화와 복원을 잠시 막았습니다."}
+              {settings.isFetching ? t("checkingAuto") : t("unavailable")}
             </Text>
-            {button("상태 다시 확인", settings.isFetching, () => void settings.refetch())}
+            {button(t("retry"), settings.isFetching, () => void settings.refetch())}
           </View>
         )}
-        {active === "동기화" && (
+        {active === "sync" && (
           <View style={[card, row]}>
-            <Text style={[text, { flexGrow: 1 }]}>동기화 대상 · {selection.isError ? "조회 실패" :
-              ids === undefined ? "확인 중…" : ids === null ? "전체 (새 프로필 포함)" : "선택한 프로필 " + ids.length + "개"}</Text>
-            {button("프로필 관리", operating, () => selectTab("프로필"), "quiet")}
+            <Text style={[text, { flexGrow: 1 }]}>{t("scope")} · {selection.isError ? t("failed") :
+              ids === undefined ? t("checking") : ids === null ? t("all") : t("selected", { count: ids.length })}</Text>
+            {button(t("manage"), operating, () => selectTab("profiles"), "quiet")}
           </View>
         )}
         {showGit && (
           <View style={{ gap: 12 }}>
-            <Text accessibilityRole="header" style={heading}>{connected ? "Git 저장소" : "Git 저장소 연결"}</Text>
+            <Text accessibilityRole="header" style={heading}>{connected ? t("repo") : t("connect")}</Text>
             {sharing && (
               <View style={card}>
-                {valid && <Text style={text}>제안 주소: {repository}</Text>}
+                {valid && <Text style={text}>{t("suggested")} {repository}</Text>}
                 <Text style={muted}>{sharingMessage()}</Text>
-                {button(!source && loaded && target.url ? "완료" : "취소", connect.isPending, () => selectTab("동기화"))}
+                {button(!source && loaded && target.url ? t("done") : t("cancel"), connect.isPending, () => selectTab("sync"))}
               </View>
             )}
             {(loaded || settings.isError) && !(sharing && source) && (editing ? (
               <View style={card}>
-                {legacy && <Text style={danger}>기존 브랜치는 지원하지 않습니다. main으로 다시 연결해 주세요.</Text>}
-                <Text style={text}>저장소 주소 (HTTPS 또는 SSH)</Text>
+                {legacy && <Text style={danger}>{t("legacy")}</Text>}
+                <Text style={text}>{t("address")}</Text>
                 <TextInput
-                  accessibilityLabel="저장소 주소 (HTTPS 또는 SSH)"
+                  accessibilityLabel={t("address")}
                   autoCapitalize="none"
                   autoCorrect={false}
                   editable={!busy}
@@ -234,16 +323,16 @@ function SyncForm({ theme, layout, host, params, openScreen }: PluginScreenProps
                   placeholderTextColor={colors.foregroundMuted}
                   style={[text, { backgroundColor: colors.surface0, borderColor: colors.border, borderWidth: 1, borderRadius: 8, padding: 11 }]}
                 />
-                <Text style={muted}>main 브랜치만 사용합니다. 주소에 토큰이나 비밀번호를 넣지 마세요.</Text>
-                {edited && <Text style={muted}>새 대상이 저장되면 자동 동기화가 꺼집니다. 그전까지는 기존 설정이 유지됩니다.</Text>}
+                <Text style={muted}>{t("main")}</Text>
+                {edited && <Text style={muted}>{t("turnOff")}</Text>}
                 {connect.isError && (
                   <Text accessibilityLiveRegion="polite" style={danger}>
-                    {safeErrorText(connect.error, "연결하거나 저장하지 못했습니다. 주소와 호스트의 Git 인증 설정, 권한을 확인하세요.")}
+                    {safeErrorText(connect.error, t("connectFailed"), locale)}
                   </Text>
                 )}
                 <View style={row}>
-                  {connected && button("취소", busy, () => { setUrlDraft(null); connect.reset(); }, "quiet")}
-                  {button(connect.isPending ? "확인 중…" : "연결 확인 및 저장", cannotConnect, () =>
+                  {connected && button(t("cancel"), busy, () => { setUrlDraft(null); connect.reset(); }, "quiet")}
+                  {button(connect.isPending ? t("checking") : t("save"), cannotConnect, () =>
                     connect.mutate({ url: url.trim(), branch: "main" }), "primary")}
                 </View>
               </View>
@@ -251,12 +340,12 @@ function SyncForm({ theme, layout, host, params, openScreen }: PluginScreenProps
               <View style={card}>
                 <View style={row}>
                   <Text style={[text, { flex: 1, minWidth: 0 }]} selectable>{target.url}</Text>
-                  {button("변경", busy || sharing, () => setUrlDraft(target.url))}
+                  {button(t("edit"), busy || sharing, () => setUrlDraft(target.url))}
                 </View>
                 {!sharing && canShare && (
                   <View style={[row, { borderTopWidth: 1, borderColor: colors.border, paddingTop: 12 }]}>
-                    <Text style={[muted, { flexGrow: 1, flexBasis: 210 }]}>공유할 때 저장소 주소가 화면 URL에 포함됩니다.</Text>
-                    {button("다른 호스트에서 사용", busy, () =>
+                    <Text style={[muted, { flexGrow: 1, flexBasis: 210 }]}>{t("shareWarning")}</Text>
+                    {button(t("share"), busy, () =>
                       openScreen({ screenId: "sync", params: { repository: target.url, fromHost: host.id } }))}
                   </View>
                 )}
@@ -264,26 +353,26 @@ function SyncForm({ theme, layout, host, params, openScreen }: PluginScreenProps
             ))}
           </View>
         )}
-        {active === "동기화" && !showGit && target && auto && (
+        {active === "sync" && !showGit && target && auto && (
           <>
-            {connect.isSuccess && <Text accessibilityLiveRegion="polite" style={success}>저장소를 연결했습니다.</Text>}
+            {connect.isSuccess && <Text accessibilityLiveRegion="polite" style={success}>{t("connected")}</Text>}
             <SyncPanel key={JSON.stringify([revision, target, ids])}
               theme={theme} hostId={host.id} busy={busy} status={auto} compact={layout.compact}
               notice={notice?.section === "sync" ? notice : null} onFinished={onFinished}
-              target={target} manage={() => selectTab("설정")} />
+              target={target} manage={() => selectTab("settings")} />
             <AutoPanel key={JSON.stringify([target, auto.enabled, auto.intervalMinutes, ids])}
               theme={theme} hostId={host.id} target={target} status={auto} ids={ids ?? null}
               busy={busy || (!auto.enabled && (selection.isError || ids === undefined || ids?.length === 0))}
               refresh={refresh} />
           </>
         )}
-        {active === "동기화" && <HistoryPanel theme={theme} hostId={host.id} />}
-        {active === "프로필" && (
+        {active === "sync" && <HistoryPanel theme={theme} hostId={host.id} />}
+        {active === "profiles" && (
           <ProfilePanel theme={theme} hostId={host.id} busy={busy} selection={selection}
             profiles={profiles} target={loaded && connected ? target : undefined}
             settingsError={settings.isError} refresh={refresh} />
         )}
-        {active === "백업" && (
+        {active === "backups" && (
           <BackupPanel key={revision} theme={theme} hostId={host.id} busy={actionsDisabled} autoEnabled={!!auto?.enabled}
             notice={notice?.section === "backup" ? notice : null} onFinished={onFinished} />
         )}

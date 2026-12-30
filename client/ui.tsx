@@ -1,16 +1,6 @@
 import type { PluginScreenProps } from "@getpaseo/plugin/client";
 import { Pressable, Text } from "react-native";
-import { GIT_ERROR_MESSAGES, GIT_INPUT_MESSAGES } from "../shared/git";
-import { PROTECTION_ERROR_MESSAGES } from "../shared/protection";
-import { SYNC_ERROR_MESSAGES } from "../shared/sync";
-
-const KNOWN_ERRORS = [GIT_ERROR_MESSAGES, GIT_INPUT_MESSAGES, SYNC_ERROR_MESSAGES, PROTECTION_ERROR_MESSAGES].flatMap(
-  (messages): string[] => Object.values(messages),
-);
-
-// 원본 오류에는 주소 등이 섞일 수 있어, 알려진 고정 문구만 골라 보여준다.
-export const safeErrorText = (error: Pick<Error, "message">, fallback: string) =>
-  KNOWN_ERRORS.find((message) => error.message.endsWith(message)) ?? fallback;
+export { safeErrorText } from "./errors";
 
 /** 화면의 모든 변경 작업이 공유하는 키. 하나가 실행 중이면 나머지를 막는다. */
 export const operationKey = (hostId: string) => ["paseo-sync", "operation", hostId];
