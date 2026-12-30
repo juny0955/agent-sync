@@ -1,0 +1,8 @@
+{
+  "id": "paseo-sync",
+  "name": "Paseo Sync",
+  "description": "Git 저장소 연결을 설정하고 현재 호스트의 에이전트 프로필을 조회합니다.",
+  "requirements": {
+    "paseo": ">=0.23.0"
+  }
+}
