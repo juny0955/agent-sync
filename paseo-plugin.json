@@ -1,7 +1,7 @@
 {
   "id": "paseo-sync",
   "name": "Paseo Sync",
-  "description": "변경 내역을 확인하며 Git으로 여러 호스트의 에이전트 프로필을 동기화하고, 호스트별 백업에서 복원합니다.",
+  "description": "Git으로 여러 호스트의 에이전트 프로필을 수동 또는 자동으로 동기화하고, 호스트별 백업에서 복원합니다.",
   "requirements": {
     "paseo": ">=0.23.0"
   }
