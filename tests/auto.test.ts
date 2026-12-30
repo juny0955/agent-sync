@@ -8,6 +8,7 @@ import type { PluginServerContext } from "@getpaseo/plugin/server";
 import contribute from "../index.server";
 import { getAutoSyncRpc, setAutoSyncRpc } from "../shared/auto";
 import { connectGitRpc, GIT_ERROR_MESSAGES } from "../shared/git";
+import { listHistoryRpc } from "../shared/history";
 import { listBackupsRpc, previewRestoreRpc, restoreBackupRpc } from "../shared/protection";
 import { applySyncRpc, previewSyncRpc, SYNC_ERROR_MESSAGES } from "../shared/sync";
 import { withProfileLock } from "../server/operation";
@@ -83,6 +84,7 @@ test("자동 동기화 주기, 보호, 재시도 및 수명 주기", async t => 
         const { token } = await call(previewSyncRpc, target);
         return call(applySyncRpc, { token, resolutions });
       },
+      history: async () => listHistoryRpc.output.parse(await call(listHistoryRpc)).entries,
       backups: async () => (await call(listBackupsRpc)).backups,
     };
   }
@@ -110,6 +112,7 @@ test("자동 동기화 주기, 보호, 재시도 및 수명 주기", async t => 
   assert.equal(head(), original);
   assert.equal((await a.backups()).length, 1);
   assert.equal((await a.status()).lastSyncAt, synced.lastSyncAt);
+  assert.deepEqual((await a.history()).map(({ source, result, count }) => [source, result, count]), [["auto", "success", 1]]);
 
   await a.set({ enabled: false });
   const equal = await host("equal");
@@ -133,6 +136,7 @@ test("자동 동기화 주기, 보호, 재시도 및 수명 주기", async t => 
   await tick();
   assert.equal((await a.status()).state, "error");
   assert.equal(notices.length, 1);
+  assert.equal((await a.history())[0].result, "error");
   assert.ok(!JSON.stringify([notices, await a.status()]).includes("private"));
   a.local.fail = false;
   Object.assign(a.local.profiles[0], { options: { apiKey: "private" } });
@@ -172,6 +176,11 @@ test("자동 동기화 주기, 보호, 재시도 및 수명 주기", async t => 
   await a.call(restoreBackupRpc, { id, token });
   assert.equal((await a.status()).enabled, false);
   await a.restart();
+  const history = await a.history();
+  assert.deepEqual(history.slice(0, 5).map(({ source, result }) => [source, result]), [
+    ["restore", "success"], ["auto", "deletion"], ["manual", "success"], ["manual", "error"], ["auto", "conflict"],
+  ]);
+  assert.doesNotMatch(JSON.stringify(history), /private|example\.test|apiKey/);
   assert.equal(timers.size, 0);
   await a.set();
   git("--git-dir", bare, "branch", "other", "main");

@@ -232,7 +232,7 @@ test("백업하는 동안 바뀌면 쓰기 직전에 거부하고, 백업 실패
   const a = host("a", [profile("1")]);
   const b = host("b", [profile("2")]);
   await a.sync();
-  const baseline = () => [head(), b.names(), readdirSync(b.dataDir)];
+  const baseline = () => [head(), b.names(), readdirSync(b.dataDir).filter(name => name !== "history.json")];
   const { token } = await b.preview();
   let before = baseline();
   b.onBackup = async () => {
@@ -251,7 +251,7 @@ test("백업하는 동안 바뀌면 쓰기 직전에 거부하고, 백업 실패
   b.onBackup = async () => commitRemote({ "README.md": "x" });
   await assert.rejects(b.apply(next.token), fails(MESSAGES.stale));
   assert.deepEqual(b.names(), { 2: "2", 4: "4" });
-  assert.deepEqual(readdirSync(b.dataDir), ["git.json"]);
+  assert.deepEqual(readdirSync(b.dataDir).sort(), ["git.json", "history.json"]);
   b.onBackup = async () => {};
   await b.sync();
   assert.deepEqual(b.names(), { 1: "1", 2: "2", 4: "4" });
@@ -267,7 +267,7 @@ test("push나 로컬 적용이 실패해도 기준을 저장하지 않고 재시
   chmodSync(hook, 0o755);
   const before = head();
   await assert.rejects(b.sync(), (error: Error) => !/SECRET|example\.test/.test(error.message));
-  assert.deepEqual([head(), b.names(), readdirSync(b.dataDir)], [before, { 2: "2" }, ["git.json"]]);
+  assert.deepEqual([head(), b.names(), readdirSync(b.dataDir).sort()], [before, { 2: "2" }, ["git.json", "history.json"]]);
   rmSync(hook);
 
   b.onPatch = () => {
@@ -275,14 +275,14 @@ test("push나 로컬 적용이 실패해도 기준을 저장하지 않고 재시
   };
   await assert.rejects(b.sync(), fails(MESSAGES.partial));
   assert.notEqual(head(), before);
-  assert.deepEqual([b.names(), readdirSync(b.dataDir)], [{ 2: "2" }, ["git.json"]]);
+  assert.deepEqual([b.names(), readdirSync(b.dataDir).sort()], [{ 2: "2" }, ["git.json", "history.json"]]);
   b.onPatch = () => {};
   writeFileSync(join(b.dataDir, "sync-base"), "기준 폴더를 만들 수 없게 막는다");
   await assert.rejects(b.preview(), fails(MESSAGES.unknown));
   rmSync(join(b.dataDir, "sync-base"));
   assert.deepEqual(await b.sync(), { 1: "download" });
   assert.deepEqual(b.names(), { 1: "1", 2: "2" });
-  assert.deepEqual(readdirSync(b.dataDir).sort(), ["git.json", "sync-base"]);
+  assert.deepEqual(readdirSync(b.dataDir).sort(), ["git.json", "history.json", "sync-base"]);
 });
 
 test("잘못된 원격과 민감한 로컬 프로필은 내용을 노출하지 않고 거부한다", async () => {

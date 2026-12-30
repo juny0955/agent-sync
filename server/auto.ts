@@ -8,6 +8,7 @@ import { gitSettingsSchema, type GitSettings } from "../shared/git";
 import { SYNC_ERROR_MESSAGES } from "../shared/sync";
 import { ProfileSyncError } from "./profiles";
 import { GitError, MESSAGES as gitMessages, readGitSettings, validateGitSettings } from "./git";
+import { recordFailure, recordHistory } from "./history";
 import { ProfileBusyError, withProfileLock } from "./operation";
 import { backupProfiles } from "./protection";
 import { applySync, previewSync, SyncError } from "./sync";
@@ -130,14 +131,17 @@ export async function registerAuto(server: PluginServerContext) {
         : changes.some(c => c.action === "deleteLocal" || c.action === "deleteRemote") ? "deletion" : null;
       if (pause) {
         settings.pause = pause;
+        recordHistory(dataDir, { source: "auto", result: pause, count: changes.length });
         notify(pause);
       } else if (changes.length) {
         await applySync(dataDir, server.paseo, backupProfiles, { token, resolutions: [] }, settings.target);
+        recordHistory(dataDir, { source: "auto", result: "success", count: changes.length });
         success();
       } else {
         failure = null;
       }
     } catch (error) {
+      recordFailure(dataDir, "auto", error);
       report(error);
     } finally {
       running = false;

@@ -9,6 +9,7 @@ import { connectGitRpc, getGitSettingsRpc, gitUrlError } from "../shared/git";
 import { listProfilesRpc } from "../shared/profiles";
 import { AutoPanel } from "./auto-panel";
 import { BackupPanel, backupsKey } from "./backup-panel";
+import { HistoryPanel, historyKey } from "./history-panel";
 import { SyncPanel } from "./sync-panel";
 import { createUi, operationKey, row, safeErrorText, type Notice } from "./ui";
 
@@ -73,6 +74,7 @@ function SyncForm({ theme, layout, host, params, openScreen }: PluginScreenProps
   const refreshLists = () => {
     void queryClient.invalidateQueries({ queryKey: profilesKey });
     void queryClient.invalidateQueries({ queryKey: backupsKey(host.id) });
+    void queryClient.invalidateQueries({ queryKey: historyKey(host.id) });
   };
 
   // 확인 시각만 바뀌거나 같은 오류로 재시도하는 동안에는 검토 중인 선택을 유지한다.
@@ -263,6 +265,7 @@ function SyncForm({ theme, layout, host, params, openScreen }: PluginScreenProps
               theme={theme} hostId={host.id} target={target} status={auto} busy={busy} refresh={refresh} />
           </>
         )}
+        {active === "동기화" && <HistoryPanel theme={theme} hostId={host.id} />}
         {active === "프로필" && (
           <View style={{ gap: 12 }}>
             <View style={row}>

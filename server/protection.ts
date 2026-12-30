@@ -10,6 +10,7 @@ import {
   PROTECTION_ERROR_MESSAGES as MESSAGES,
   restoreBackupRpc,
 } from "../shared/protection";
+import { trackApply } from "./history";
 import { withProfileLock } from "./operation";
 import {
   applyProfileChanges,
@@ -177,7 +178,7 @@ export function registerProtection(server: PluginServerContext, disableAuto?: ()
   );
   server.handle(restoreBackupRpc, ({ id, token }, { paseo }) =>
     // 잠금 거절 문구는 고정값이라 그대로 내보낸다.
-    withProfileLock(() => safely(async () => {
+    withProfileLock(() => trackApply(dataDir, "restore", () => safely(async () => {
       const plan = await planRestore(dataDir, paseo, id);
       if (plan.token !== token) throw new ProtectionError("stale");
       if (plan.changes.length) await backupProfiles(dataDir, plan.current);
@@ -185,6 +186,6 @@ export function registerProtection(server: PluginServerContext, disableAuto?: ()
       if (!plan.changes.length) return { count: 0 };
       await applyProfileChanges(paseo, plan.changes.map(({ id, expected, next }) => ({ id, expected, next })));
       return { count: plan.changes.length };
-    })),
+    }))),
   );
 }

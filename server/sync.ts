@@ -6,6 +6,7 @@ import { z } from "zod";
 import type { GitSettings } from "../shared/git";
 import { applySyncRpc, previewSyncRpc, SYNC_ERROR_MESSAGES as MESSAGES, type SyncChange } from "../shared/sync";
 import { GitError, MAX_PROFILES_BYTES, readGitSettings, withRemoteProfiles, type RemoteFile } from "./git";
+import { trackApply } from "./history";
 import { withProfileLock } from "./operation";
 import {
   applyProfileChanges,
@@ -239,10 +240,10 @@ async function safely<T>(task: () => Promise<T>): Promise<T> {
 export function registerSync(server: PluginServerContext, backup: Backup, onSuccess?: () => void): void {
   server.handle(previewSyncRpc, (input, { paseo }) => safely(() => previewSync(server.dataDir, paseo, input)));
   server.handle(applySyncRpc, (input, { paseo }) =>
-    withProfileLock(() => safely(async () => {
+    withProfileLock(() => trackApply(server.dataDir, "manual", () => safely(async () => {
       const result = await applySync(server.dataDir, paseo, backup, input);
       onSuccess?.();
       return result;
-    })),
+    }))),
   );
 }
