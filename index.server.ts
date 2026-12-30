@@ -11,7 +11,9 @@ export default async function contribute(server: PluginServerContext) {
   registerGit(server, auto.changeTarget);
   registerProfiles(server);
   registerHistory(server);
-  registerProtection(server, auto.disable);
+  const stopProtection = await registerProtection(server, auto.disable);
   registerSync(server, backupProfiles, auto.success);
-  return auto.dispose;
+  return async () => {
+    await Promise.all([auto.dispose(), stopProtection()]);
+  };
 }

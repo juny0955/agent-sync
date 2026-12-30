@@ -1,10 +1,12 @@
 import { useRpc } from "@getpaseo/plugin/client";
-import { SettingsCard } from "@getpaseo/plugin/client/ui";
+import { SettingsCard, SettingsSelect } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery } from "@tanstack/react-query";
+import { useState } from "react";
 import { Text, View } from "react-native";
-import { listBackupsRpc, previewRestoreRpc, restoreBackupRpc } from "../shared/protection";
+import { listBackupsRpc, previewRestoreRpc, restoreBackupRpc, setRetentionRpc, type RetentionDays } from "../shared/protection";
 import { createUi, operationKey, row, safeErrorText, type PanelProps } from "./ui";
 
+const periods = [0, 7, 30, 90].map(days => ({ value: String(days), label: days ? `${days}일` : "무기한" }));
 const ACTION_LABELS = { create: "다시 추가", update: "백업 내용으로 변경", delete: "이 호스트에서 삭제" };
 
 export const backupsKey = (hostId: string) => ["paseo-sync", "backups", hostId];
@@ -27,6 +29,18 @@ export function BackupPanel({ theme, hostId, busy, notice, onFinished, autoEnabl
         text: safeErrorText(error, "복원 결과를 확인하지 못했습니다. 현재 프로필을 확인한 뒤 다시 시도하세요."),
       }),
   });
+  const [days, setDays] = useState<RetentionDays>();
+  const setRetention = useRpc(setRetentionRpc);
+  const retention = useMutation({
+    mutationKey,
+    mutationFn: setRetention,
+    onSuccess: ({ deleted }) => onFinished({
+      section: "backup", ok: true, text: `보존 설정을 저장했습니다. 백업 ${deleted}개를 삭제했습니다.`,
+    }),
+    onError: error => onFinished({
+      section: "backup", ok: false, text: safeErrorText(error, "보존 설정을 확인하지 못했습니다. 새로고침해 주세요."),
+    }),
+  });
   const selected = preview.variables?.id;
   const deletions = preview.data?.changes.filter(({ action }) => action === "delete").length ?? 0;
 
@@ -39,6 +53,31 @@ export function BackupPanel({ theme, hostId, busy, notice, onFinished, autoEnabl
           void backups.refetch();
         }, "quiet")}
       </View>
+      {backups.data && (
+        <SettingsCard>
+          <SettingsSelect label="백업 보존 기간" options={periods} disabled={busy || backups.isFetching}
+            value={String(days ?? backups.data.days)}
+            onValueChange={value => {
+              preview.reset();
+              setDays(Number(value) as RetentionDays);
+            }} />
+        </SettingsCard>
+      )}
+      {backups.data?.warning && <Text style={danger}>{backups.data.warning}</Text>}
+      {days !== undefined && days !== backups.data?.days && (
+        <>
+          <Text accessibilityLiveRegion="polite" style={days ? danger : muted}>
+            {days
+              ? `이 호스트에서 ${days}일이 지난 백업을 지금, 플러그인 시작 시, 이후 매일 영구 삭제합니다. 가장 최근의 정상 백업 1개는 남깁니다.`
+              : "이 호스트의 백업 자동 삭제를 중지합니다."}
+          </Text>
+          <View style={row}>
+            {button(days ? "삭제에 동의하고 적용" : "무기한 적용", busy || backups.isFetching,
+              () => retention.mutate({ days, confirmed: true }), "primary")}
+            {button("취소", busy, () => setDays(undefined))}
+          </View>
+        </>
+      )}
       {notice && preview.isIdle && (
         <Text accessibilityLiveRegion="polite" style={notice.ok ? success : danger}>
           {notice.text}

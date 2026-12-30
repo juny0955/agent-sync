@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { chmod, lstat, mkdir, open, readdir, readFile, rename, rm } from "node:fs/promises";
+import { chmod, lstat, mkdir, open, readdir, readFile, rename, rm, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { z } from "zod";
@@ -9,6 +9,8 @@ import {
   previewRestoreRpc,
   PROTECTION_ERROR_MESSAGES as MESSAGES,
   restoreBackupRpc,
+  setRetentionRpc,
+  type RetentionDays,
 } from "../shared/protection";
 import { trackApply } from "./history";
 import { withProfileLock } from "./operation";
@@ -32,7 +34,7 @@ export class ProtectionError extends Error {
 }
 
 const MAX_BACKUP_BYTES = 16 * 1024 * 1024;
-// shortcut: 오래된 백업은 지우지 않고 최근 50개만 보여준다, 용량이 문제가 되면 보존 정책 추가
+const DAY = 86_400_000;
 const LIST_LIMIT = 50;
 
 const backupFileSchema = z.strictObject({ version: z.literal(1), profiles: z.array(z.unknown()) });
@@ -79,7 +81,7 @@ async function readBackup(dataDir: string, id: string): Promise<SyncProfile[]> {
   try {
     await assertBackupsDir(dataDir, "damaged");
     const info = await lstat(path);
-    if (!info.isFile() || info.size > MAX_BACKUP_BYTES) throw new ProtectionError("damaged");
+    if (!info.isFile() || info.nlink !== 1 || info.size > MAX_BACKUP_BYTES) throw new ProtectionError("damaged");
     const profiles = backupFileSchema.parse(JSON.parse(await readFile(path, "utf8"))).profiles.map(parseProfile);
     if (new Set(profiles.map((profile) => profile.id)).size !== profiles.length) throw new ProtectionError("damaged");
     return profiles;
@@ -88,7 +90,7 @@ async function readBackup(dataDir: string, id: string): Promise<SyncProfile[]> {
   }
 }
 
-async function listBackups(dataDir: string) {
+async function backupIds(dataDir: string) {
   let names: string[];
   try {
     await assertBackupsDir(dataDir, "list");
@@ -97,13 +99,38 @@ async function listBackups(dataDir: string) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
     throw new ProtectionError("list");
   }
-  const ids = names
+  return names
     .filter((name) => name.endsWith(".json"))
     .map((name) => name.slice(0, -".json".length))
     .filter(isBackupId)
     .sort()
-    .reverse()
-    .slice(0, LIST_LIMIT);
+    .reverse();
+}
+
+async function cleanup(dataDir: string, days: RetentionDays) {
+  if (!days) return 0;
+  const cutoff = Date.now() - days * DAY;
+  let kept = false;
+  let deleted = 0;
+  for (const id of await backupIds(dataDir)) {
+    if (kept && Number(id.slice(0, 13)) >= cutoff) continue;
+    try {
+      await readBackup(dataDir, id);
+    } catch {
+      continue;
+    }
+    if (!kept) {
+      kept = true;
+      continue;
+    }
+    await unlink(join(backupsDir(dataDir), `${id}.json`));
+    deleted++;
+  }
+  return deleted;
+}
+
+async function listBackups(dataDir: string) {
+  const ids = (await backupIds(dataDir)).slice(0, LIST_LIMIT);
   const backups: { id: string; createdAt: number; count: number | null }[] = [];
   // 큰 파일이 한꺼번에 메모리에 올라오지 않도록 하나씩 읽는다.
   for (const id of ids) {
@@ -167,9 +194,45 @@ async function safely<T>(task: () => Promise<T>): Promise<T> {
   }
 }
 
-export function registerProtection(server: PluginServerContext, disableAuto?: () => void): void {
+export async function registerProtection(server: PluginServerContext, disableAuto?: () => void) {
   const { dataDir } = server;
-  server.handle(listBackupsRpc, () => safely(async () => ({ backups: await listBackups(dataDir) })));
+  const file = join(dataDir, "retention.json");
+  let days: RetentionDays = 0;
+  let warning: string | null = null;
+  try {
+    const info = await lstat(file);
+    if (!info.isFile() || info.nlink !== 1 || info.size > 1024) throw new ProtectionError("retention");
+    days = setRetentionRpc.input.parse(JSON.parse(await readFile(file, "utf8"))).days;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") warning = MESSAGES.retention;
+  }
+
+  async function runCleanup() {
+    try {
+      const deleted = await cleanup(dataDir, days);
+      warning = null;
+      return { deleted };
+    } catch {
+      warning = MESSAGES.cleanup;
+      throw new ProtectionError("cleanup");
+    }
+  }
+
+  server.handle(setRetentionRpc, input => withProfileLock(async () => {
+    const parsed = setRetentionRpc.input.safeParse(input);
+    if (!parsed.success) throw new ProtectionError("retention");
+    const temp = file + "." + randomUUID();
+    try {
+      await writeFile(temp, JSON.stringify(parsed.data), { flag: "wx", mode: 0o600 });
+      await rename(temp, file);
+    } catch {
+      await rm(temp, { force: true }).catch(() => {});
+      throw new ProtectionError("retention");
+    }
+    days = parsed.data.days;
+    return runCleanup();
+  }));
+  server.handle(listBackupsRpc, () => safely(async () => ({ backups: await listBackups(dataDir), days, warning })));
   server.handle(previewRestoreRpc, ({ id }, { paseo }) =>
     safely(async () => {
       const { token, changes, kept } = await planRestore(dataDir, paseo, id);
@@ -188,4 +251,19 @@ export function registerProtection(server: PluginServerContext, disableAuto?: ()
       return { count: plan.changes.length };
     }))),
   );
+
+  let pending: Promise<void> | undefined;
+  function scheduledCleanup() {
+    if (!days || pending) return;
+    pending = withProfileLock(runCleanup)
+      .then(() => {}, () => { warning = MESSAGES.cleanup; })
+      .finally(() => { pending = undefined; });
+    return pending;
+  }
+  await scheduledCleanup();
+  const timer = setInterval(scheduledCleanup, DAY);
+  return async () => {
+    clearInterval(timer);
+    await pending;
+  };
 }
