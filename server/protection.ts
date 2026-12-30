@@ -166,7 +166,7 @@ async function safely<T>(task: () => Promise<T>): Promise<T> {
   }
 }
 
-export function registerProtection(server: PluginServerContext): void {
+export function registerProtection(server: PluginServerContext, disableAuto?: () => void): void {
   const { dataDir } = server;
   server.handle(listBackupsRpc, () => safely(async () => ({ backups: await listBackups(dataDir) })));
   server.handle(previewRestoreRpc, ({ id }, { paseo }) =>
@@ -180,8 +180,9 @@ export function registerProtection(server: PluginServerContext): void {
     withProfileLock(() => safely(async () => {
       const plan = await planRestore(dataDir, paseo, id);
       if (plan.token !== token) throw new ProtectionError("stale");
-      if (plan.changes.length === 0) return { count: 0 };
-      await backupProfiles(dataDir, plan.current);
+      if (plan.changes.length) await backupProfiles(dataDir, plan.current);
+      disableAuto?.();
+      if (!plan.changes.length) return { count: 0 };
       await applyProfileChanges(paseo, plan.changes.map(({ id, expected, next }) => ({ id, expected, next })));
       return { count: plan.changes.length };
     })),

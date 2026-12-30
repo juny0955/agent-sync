@@ -91,8 +91,10 @@ async function writeBase(dataDir: string, settings: GitSettings, merged: Side) {
   const pending = `${target}.${randomUUID()}`;
   await mkdir(join(dataDir, "sync-base"), { recursive: true, mode: 0o700 });
   try {
-    await writeFile(pending, JSON.stringify(Array.from(merged, ([id, { content }]) => [id, hash(content)])), { mode: 0o600 });
+    const entries = Array.from(merged, ([id, { content }]) => [id, hash(content)] as const);
+    await writeFile(pending, JSON.stringify(entries), { mode: 0o600 });
     await rename(pending, target);
+    return new Map(entries);
   } finally {
     await rm(pending, { force: true });
   }
@@ -130,12 +132,20 @@ export async function previewSync(
   dataDir: string,
   paseo: Paseo,
   expected: GitSettings,
+  recordIfEqual = false,
 ): Promise<{ token: string; changes: SyncChange[] }> {
   const settings = await readGitSettings(dataDir);
   if (settings.url !== expected.url || settings.branch !== expected.branch) throw new SyncError("stale");
   return withRemoteProfiles(dataDir, settings, async ({ head, files }) => {
     const { local, base, token } = await readState(dataDir, paseo, settings, head);
-    return { token, changes: compare(local, parseRemote(files), base) };
+    const changes = compare(local, parseRemote(files), base);
+    // 처음부터 양쪽이 같아도 기준이 있어야 다음 확인에서 삭제를 감지한다.
+    if (recordIfEqual && !changes.length &&
+        (local.size !== base.size || [...local].some(([id, entry]) => base.get(id) !== hash(entry.content)))) {
+      const recorded = await writeBase(dataDir, settings, local);
+      return { token: snapshotToken(settings, head, local, recorded), changes };
+    }
+    return { token, changes };
   });
 }
 
@@ -159,8 +169,10 @@ export async function applySync(
   paseo: Paseo,
   backup: Backup,
   { token, resolutions }: { token: string; resolutions: Resolution[] },
+  expected?: GitSettings,
 ): Promise<{ count: number }> {
   const settings = await readGitSettings(dataDir);
+  if (expected && (settings.url !== expected.url || settings.branch !== expected.branch)) throw new SyncError("stale");
   return withRemoteProfiles(dataDir, settings, async (repo) => {
     const { local, base, token: current } = await readState(dataDir, paseo, settings, repo.head);
     if (current !== token) throw new SyncError("stale");
@@ -224,9 +236,13 @@ async function safely<T>(task: () => Promise<T>): Promise<T> {
   }
 }
 
-export function registerSync(server: PluginServerContext, backup: Backup): void {
+export function registerSync(server: PluginServerContext, backup: Backup, onSuccess?: () => void): void {
   server.handle(previewSyncRpc, (input, { paseo }) => safely(() => previewSync(server.dataDir, paseo, input)));
   server.handle(applySyncRpc, (input, { paseo }) =>
-    withProfileLock(() => safely(() => applySync(server.dataDir, paseo, backup, input))),
+    withProfileLock(() => safely(async () => {
+      const result = await applySync(server.dataDir, paseo, backup, input);
+      onSuccess?.();
+      return result;
+    })),
   );
 }

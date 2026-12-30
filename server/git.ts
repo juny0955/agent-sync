@@ -15,7 +15,7 @@ import { SYNC_ERROR_MESSAGES } from "../shared/sync";
 import { withProfileLock } from "./operation";
 
 
-const MESSAGES = { ...GIT_ERROR_MESSAGES, content: SYNC_ERROR_MESSAGES.remote, too_large: SYNC_ERROR_MESSAGES.too_large };
+export const MESSAGES = { ...GIT_ERROR_MESSAGES, content: SYNC_ERROR_MESSAGES.remote, too_large: SYNC_ERROR_MESSAGES.too_large };
 type GitErrorCode = keyof typeof MESSAGES;
 
 export class GitError extends Error {
@@ -132,7 +132,12 @@ export async function readGitSettings(dataDir: string): Promise<GitSettings> {
 }
 
 /** 읽기와 쓰기 권한을 확인한 뒤에만 설정을 저장한다. 원격은 변경하지 않는다. */
-export async function connectGit(dataDir: string, input: GitSettings, timeout = CONNECT_TIMEOUT_MS): Promise<GitSettings> {
+export async function connectGit(
+  dataDir: string,
+  input: GitSettings,
+  timeout = CONNECT_TIMEOUT_MS,
+  beforeSave?: (settings: GitSettings) => void,
+): Promise<GitSettings> {
   const settings = await validateGitSettings(dataDir, input);
   const probe = await mkdtemp(join(dataDir, "probe-"));
   try {
@@ -147,6 +152,7 @@ export async function connectGit(dataDir: string, input: GitSettings, timeout = 
 
     const pending = join(probe, "git.json");
     await writeFile(pending, JSON.stringify(settings), { mode: 0o600 });
+    beforeSave?.(settings);
     await rename(pending, settingsPath(dataDir));
     return settings;
   } finally {
@@ -257,7 +263,9 @@ export async function withRemoteProfiles<T>(
   }
 }
 
-export function registerGit(server: PluginServerContext): void {
+export function registerGit(server: PluginServerContext, beforeSave?: (settings: GitSettings) => void): void {
   server.handle(getGitSettingsRpc, () => readGitSettings(server.dataDir));
-  server.handle(connectGitRpc, (input) => withProfileLock(() => connectGit(server.dataDir, input)));
+  server.handle(connectGitRpc, (input) =>
+    withProfileLock(() => connectGit(server.dataDir, input, CONNECT_TIMEOUT_MS, beforeSave)),
+  );
 }
