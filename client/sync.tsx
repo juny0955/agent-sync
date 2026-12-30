@@ -2,10 +2,12 @@ import type { PluginScreenProps } from "@getpaseo/plugin/client";
 import { useRpc } from "@getpaseo/plugin/client";
 import { ScrollView } from "@getpaseo/plugin/client/ui";
 import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Text, TextInput, View } from "react-native";
+import { getAutoSyncRpc } from "../shared/auto";
 import { connectGitRpc, getGitSettingsRpc } from "../shared/git";
 import { listProfilesRpc } from "../shared/profiles";
+import { AutoPanel } from "./auto-panel";
 import { BackupPanel, backupsKey } from "./backup-panel";
 import { SyncPanel } from "./sync-panel";
 import { createUi, operationKey, safeErrorText, type Notice } from "./ui";
@@ -22,16 +24,30 @@ function SyncForm({ theme, layout, host }: PluginScreenProps) {
   const connectGit = useRpc(connectGitRpc);
   const listProfiles = useRpc(listProfilesRpc);
 
-  const settingsKey = ["paseo-sync", "git", host.id];
-  const settings = useQuery({ queryKey: settingsKey, queryFn: () => getSettings({}) });
+  const settingsKey = ["paseo-sync", "status", host.id];
+  const getAuto = useRpc(getAutoSyncRpc);
+  const settings = useQuery({
+    queryKey: settingsKey,
+    queryFn: async () => {
+      const [target, auto] = await Promise.all([getSettings({}), getAuto({}).catch(() => null)]);
+      return { target, auto };
+    },
+    refetchInterval: ({ state }) => state.data?.auto?.state === "running" ? 1000 : 5000,
+    refetchIntervalInBackground: false,
+    refetchOnMount: "always",
+    retry: false,
+  });
+  const target = settings.data?.target;
+  const auto = settings.isFetchedAfterMount && !settings.isError ? settings.data?.auto : null;
+  const refresh = () => queryClient.invalidateQueries({ queryKey: settingsKey });
   const profilesKey = ["paseo-sync", "profiles", host.id];
   const profiles = useQuery({ queryKey: profilesKey, queryFn: () => listProfiles({}) });
 
   // null: 사용자가 편집하지 않아 저장값을 그대로 보여주는 상태
   const [urlDraft, setUrlDraft] = useState<string | null>(null);
   const [branchDraft, setBranchDraft] = useState<string | null>(null);
-  const url = urlDraft ?? settings.data?.url ?? "";
-  const branch = branchDraft ?? (settings.data?.branch || "main");
+  const url = urlDraft ?? target?.url ?? "";
+  const branch = branchDraft ?? (target?.branch || "main");
 
   // 저장소를 연결하거나 적용이 끝나면 revision을 올려 두 패널의 미리보기를 버린다.
   const [revision, setRevision] = useState(0);
@@ -40,29 +56,50 @@ function SyncForm({ theme, layout, host }: PluginScreenProps) {
     setNotice(next);
     setRevision((value) => value + 1);
   };
-  const onFinished = (next: Notice) => {
-    finish(next);
-    void queryClient.invalidateQueries({ queryKey: settingsKey });
+  const refreshLists = () => {
     void queryClient.invalidateQueries({ queryKey: profilesKey });
     void queryClient.invalidateQueries({ queryKey: backupsKey(host.id) });
+  };
+
+  // 확인 시각만 바뀌거나 같은 오류로 재시도하는 동안에는 검토 중인 선택을 유지한다.
+  const result = auto && auto.state !== "running"
+    ? JSON.stringify([target, auto.lastSyncAt, auto.state, auto.message])
+    : null;
+  const previous = useRef(result);
+  useEffect(() => {
+    if (auto?.state === "running" && previous.current == null) previous.current = "running";
+    if (!result || previous.current === result) return;
+    const initial = previous.current == null;
+    previous.current = result;
+    if (initial) return;
+    setRevision((value) => value + 1);
+    refreshLists();
+  }, [result, auto?.state]);
+
+  const onFinished = (next: Notice) => {
+    finish(next);
+    refreshLists();
+    return refresh();
   };
 
   const connect = useMutation({
     mutationKey: operationKey(host.id),
     mutationFn: connectGit,
+    onSettled: refresh,
     onSuccess: async (saved) => {
       await queryClient.cancelQueries({ queryKey: settingsKey });
-      queryClient.setQueryData(settingsKey, saved);
+      queryClient.setQueryData(settingsKey, { target: saved, auto: null });
       setUrlDraft(null);
       setBranchDraft(null);
       finish(null);
     },
   });
   const operating = useIsMutating({ mutationKey: operationKey(host.id) }) > 0;
-  const busy = settings.isLoading || operating;
+  const busy = settings.isLoading || (!settings.isFetchedAfterMount && settings.isFetching) || operating || auto?.state === "running";
+  const actionsDisabled = busy || !auto;
   const edited =
-    settings.data && (url.trim() !== settings.data.url || branch.trim() !== (settings.data.branch || "main"));
-  const blocked = !settings.data?.url
+    !!target?.url && (url.trim() !== target.url || branch.trim() !== (target.branch || "main"));
+  const blocked = !target?.url
     ? "먼저 Git 저장소를 연결해 주세요."
     : edited
       ? "저장하지 않은 연결 설정이 있습니다. 연결을 확인하고 저장한 뒤 동기화해 주세요."
@@ -112,6 +149,7 @@ function SyncForm({ theme, layout, host }: PluginScreenProps) {
         {field("저장소 주소 (HTTPS 또는 SSH)", url, setUrlDraft, "git@github.com:owner/repo.git")}
         <Text style={muted}>주소에 토큰이나 비밀번호를 넣지 마세요.</Text>
         {field("브랜치", branch, setBranchDraft, "main")}
+        {edited && <Text style={muted}>새 대상이 저장되면 자동 동기화가 꺼집니다. 그전까지는 기존 설정이 유지됩니다.</Text>}
         {button(connect.isPending ? "확인 중…" : "연결 확인 및 저장", cannotConnect, () =>
           connect.mutate({ url: url.trim(), branch: branch.trim() }),
         )}
@@ -139,11 +177,32 @@ function SyncForm({ theme, layout, host }: PluginScreenProps) {
         )}
       </View>
 
+      {auto && target ? (
+        <AutoPanel
+          key={JSON.stringify([target, auto.enabled, auto.intervalMinutes])}
+          theme={theme}
+          hostId={host.id}
+          hostLabel={host.label}
+          target={target}
+          status={auto}
+          blocked={blocked}
+          busy={busy}
+          refresh={refresh}
+        />
+      ) : (
+        <View style={{ gap: 8 }}>
+          <Text accessibilityLiveRegion="polite" style={muted}>
+            {settings.isFetching ? "자동 동기화 상태 확인 중…" : "자동 동기화 상태를 확인할 수 없어 동기화와 복원을 잠시 막았습니다."}
+          </Text>
+          {button("상태 다시 확인", settings.isFetching, () => void settings.refetch())}
+        </View>
+      )}
+
       <SyncPanel
-        key={JSON.stringify(["sync", revision, settings.data])}
+        key={JSON.stringify(["sync", revision, target])}
         theme={theme}
         hostId={host.id}
-        busy={busy}
+        busy={actionsDisabled}
         notice={notice?.section === "sync" ? notice : null}
         onFinished={onFinished}
         blocked={blocked}
@@ -157,7 +216,7 @@ function SyncForm({ theme, layout, host }: PluginScreenProps) {
         <Text style={muted}>
           {host.label} 호스트의 프로필입니다. 편집은 Paseo 설정에서 하세요.
         </Text>
-        {button(profiles.isFetching ? "조회 중…" : "새로고침", profiles.isFetching, () => void profiles.refetch())}
+        {button(profiles.isFetching ? "조회 중…" : "새로고침", busy || profiles.isFetching, () => void profiles.refetch())}
         {profiles.isError && (
           <Text accessibilityLiveRegion="polite" style={danger}>
             프로필을 조회하지 못했습니다. 호스트 연결과 설정 조회 권한을 확인하세요.
@@ -179,7 +238,8 @@ function SyncForm({ theme, layout, host }: PluginScreenProps) {
         key={`backup-${revision}`}
         theme={theme}
         hostId={host.id}
-        busy={busy}
+        busy={actionsDisabled}
+        autoEnabled={!!auto?.enabled}
         notice={notice?.section === "backup" ? notice : null}
         onFinished={onFinished}
       />

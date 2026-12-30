@@ -8,7 +8,7 @@ const ACTION_LABELS = { create: "다시 추가", update: "백업 내용으로 �
 
 export const backupsKey = (hostId: string) => ["paseo-sync", "backups", hostId];
 
-export function BackupPanel({ theme, hostId, busy, notice, onFinished }: PanelProps) {
+export function BackupPanel({ theme, hostId, busy, notice, onFinished, autoEnabled }: PanelProps & { autoEnabled: boolean }) {
   const { text, muted, danger, success, heading, card, button } = createUi(theme);
   const listBackups = useRpc(listBackupsRpc);
   const backups = useQuery({ queryKey: backupsKey(hostId), queryFn: () => listBackups({}) });
@@ -82,6 +82,9 @@ export function BackupPanel({ theme, hostId, busy, notice, onFinished }: PanelPr
                 </Text>
               ))}
               {deletions > 0 && <Text style={danger}>백업에 없는 프로필 {deletions}개가 삭제됩니다.</Text>}
+              {autoEnabled && preview.data.changes.length > 0 && (
+                <Text style={text}>복원하면 이 호스트의 자동 동기화가 꺼집니다.</Text>
+              )}
               {preview.data.changes.length > 0 && (
                 <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
                   {button(restore.isPending ? "복원 중…" : `확인하고 ${preview.data.changes.length}개 복원`, busy, () =>

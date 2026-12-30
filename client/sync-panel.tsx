@@ -87,10 +87,10 @@ export function SyncPanel({
   return (
     <View style={{ gap: 12 }}>
       <Text accessibilityRole="header" style={heading}>
-        동기화
+        수동 동기화
       </Text>
       <Text style={muted}>
-        변경 내역을 확인하고 적용할 때만 동기화합니다. 적용 전에 이 호스트의 프로필을 자동으로 백업합니다.
+        변경 내역을 확인한 뒤 적용하세요. 적용 전에 이 호스트의 프로필을 자동으로 백업합니다.
       </Text>
       {blocked && <Text style={muted}>{blocked}</Text>}
       {button(preview.isPending ? "확인 중…" : "변경 내역 확인", disabled, () => preview.mutate(target))}
