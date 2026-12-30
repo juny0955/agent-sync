@@ -17,7 +17,7 @@
 - 토큰이나 비밀번호를 넣지 않은 HTTPS 또는 SSH 주소. 각 호스트의 데몬 사용자가 입력 없이 읽고 push할 수 있어야 합니다(credential helper, 또는 SSH 키와 known host). SSH는 OpenSSH를 전제로 합니다.
 - 호스트마다 저장소를 따로 연결합니다. 연결 확인에 성공해도 브랜치 보호 규칙이나 서버 훅이 push를 거부할 수 있습니다.
 
-자세한 내용은 [저장소 README](https://github.com/juny0955/paseo-sync#readme)를 참고하세요.
+자세한 내용은 [한국어 설치 가이드](https://github.com/juny0955/paseo-sync/blob/main/README.ko.md)를 참고하세요.
 
 ## 데이터, 권한, 위험
 

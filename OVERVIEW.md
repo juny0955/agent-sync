@@ -17,7 +17,7 @@ Each host compares its profiles with the `main` branch of your repository and wi
 - An HTTPS or SSH address without embedded tokens or passwords. The daemon user on each host must already be able to read and push without a prompt (credential helper, or SSH key and known host). SSH support assumes OpenSSH.
 - Connect each host to the repository separately. A successful connection check does not guarantee that branch protection or server hooks will accept a push.
 
-See the [repository README](https://github.com/juny0955/paseo-sync#readme) (Korean) for details.
+See the [repository README](https://github.com/juny0955/paseo-sync#readme) for details.
 
 ## Data, permissions, and risks
 
