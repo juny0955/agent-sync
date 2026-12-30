@@ -9,6 +9,7 @@ import {
   GIT_ERROR_MESSAGES,
   GIT_INPUT_MESSAGES,
   gitSettingsSchema,
+  gitUrlError,
   type GitSettings,
 } from "../shared/git";
 import { SYNC_ERROR_MESSAGES } from "../shared/sync";
@@ -94,27 +95,12 @@ async function git(cwd: string, args: string[], timeout = LOCAL_TIMEOUT_MS): Pro
   }
 }
 
-const HOST = String.raw`(?:[A-Za-z0-9][A-Za-z0-9.-]*|\[[0-9A-Fa-f:]+\])`;
-const USER = String.raw`[A-Za-z0-9_][A-Za-z0-9_.-]*`;
-const HTTPS_URL = new RegExp(String.raw`^https://${HOST}(?::\d{1,5})?/[^?#]+$`, "i");
-const SSH_URL = new RegExp(String.raw`^ssh://(?:${USER}@)?${HOST}(?::\d{1,5})?/[^?#]+$`, "i");
-const SCP_URL = new RegExp(String.raw`^${USER}@${HOST}:[^-:][^?#]*$`);
-
-function validateUrl(value: string): string {
-  const url = value.trim();
-  if (!url) throw new GitError("input", GIT_INPUT_MESSAGES.url_required);
-  if (/^https:\/\/[^/]*@/i.test(url) || /^ssh:\/\/[^/@]*:[^/]*@/i.test(url)) {
-    throw new GitError("input", GIT_INPUT_MESSAGES.url_credentials);
-  }
-  if (url.length > 2048 || /[\s\\\x00-\x1f\x7f]/.test(url) || ![HTTPS_URL, SSH_URL, SCP_URL].some((p) => p.test(url))) {
-    throw new GitError("input", GIT_INPUT_MESSAGES.url_invalid);
-  }
-  return url;
-}
-
 export async function validateGitSettings(_dataDir: string, { url, branch }: GitSettings): Promise<GitSettings> {
   if (branch !== "main") throw new GitError("input", GIT_INPUT_MESSAGES.branch_invalid);
-  return { url: validateUrl(url), branch };
+  const trimmed = url.trim();
+  const error = gitUrlError(trimmed);
+  if (error) throw new GitError("input", error);
+  return { url: trimmed, branch };
 }
 
 const settingsPath = (dataDir: string) => join(dataDir, "git.json");
@@ -263,11 +249,8 @@ export async function withRemoteProfiles<T>(
 export function registerGit(server: PluginServerContext, beforeSave?: (settings: GitSettings) => void): void {
   server.handle(getGitSettingsRpc, async () => {
     const { url, branch } = await readGitSettings(server.dataDir);
-    try {
-      return { url: validateUrl(url), branch };
-    } catch {
-      return { url: "", branch };
-    }
+    const trimmed = url.trim();
+    return { url: gitUrlError(trimmed) ? "" : trimmed, branch };
   });
   server.handle(connectGitRpc, (input) =>
     withProfileLock(() => connectGit(server.dataDir, input, CONNECT_TIMEOUT_MS, beforeSave)),

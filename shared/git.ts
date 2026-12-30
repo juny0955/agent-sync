@@ -25,6 +25,23 @@ export const GIT_INPUT_MESSAGES = {
   branch_invalid: "main 브랜치만 지원합니다. 저장소를 다시 연결해 주세요.",
 };
 
+const HOST = String.raw`(?:[A-Za-z0-9][A-Za-z0-9.-]*|\[[0-9A-Fa-f:]+\])`;
+const USER = String.raw`[A-Za-z0-9_][A-Za-z0-9_.-]*`;
+const HTTPS_URL = new RegExp(String.raw`^https://${HOST}(?::\d{1,5})?/[^?#]+$`, "i");
+const SSH_URL = new RegExp(String.raw`^ssh://(?:${USER}@)?${HOST}(?::\d{1,5})?/[^?#]+$`, "i");
+const SCP_URL = new RegExp(String.raw`^${USER}@${HOST}:[^-:][^?#]*$`);
+
+export function gitUrlError(url: string): string | null {
+  if (!url) return GIT_INPUT_MESSAGES.url_required;
+  if (/^https:\/\/[^/]*@/i.test(url) || /^ssh:\/\/[^/@]*:[^/]*@/i.test(url)) {
+    return GIT_INPUT_MESSAGES.url_credentials;
+  }
+  if (url.length > 2048 || /[\s\\\x00-\x1f\x7f]/.test(url) || ![HTTPS_URL, SSH_URL, SCP_URL].some((p) => p.test(url))) {
+    return GIT_INPUT_MESSAGES.url_invalid;
+  }
+  return null;
+}
+
 export const gitSettingsSchema = z.object({ url: z.string(), branch: z.string() });
 export type GitSettings = z.infer<typeof gitSettingsSchema>;
 

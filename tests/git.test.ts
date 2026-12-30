@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { connectGit, readGitSettings, registerGit, validateGitSettings, withRemoteProfiles } from "../server/git";
-import { connectGitRpc, getGitSettingsRpc } from "../shared/git";
+import { connectGitRpc, getGitSettingsRpc, GIT_INPUT_MESSAGES, gitUrlError } from "../shared/git";
 
 const originalEnv = { ...process.env };
 let root: string;
@@ -56,6 +56,13 @@ afterEach(() => {
   for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
   Object.assign(process.env, originalEnv);
   rmSync(root, { recursive: true, force: true });
+});
+
+test("공유 URL 검사는 공백을 제거하지 않고 고정 오류 문구를 반환한다", () => {
+  assert.equal(gitUrlError(settings.url), null);
+  assert.equal(gitUrlError(""), GIT_INPUT_MESSAGES.url_required);
+  assert.equal(gitUrlError("https://SECRET@example.com/a"), GIT_INPUT_MESSAGES.url_credentials);
+  assert.equal(gitUrlError(` ${settings.url} `), GIT_INPUT_MESSAGES.url_invalid);
 });
 
 test("허용 URL과 브랜치만 통과한다", async () => {
