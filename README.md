@@ -9,7 +9,7 @@
 > [!WARNING]
 > Paseo 플러그인은 샌드박스 없이 데몬 사용자의 권한으로 실행되는 신뢰 코드입니다. 코드를 확인하고 신뢰할 수 있을 때만 설치하세요.
 
-v0.1.0 이후 버전에서는 Paseo 앱의 언어가 한국어이면 한국어로, 그 외에는 영어로 화면을 표시합니다. 데몬 알림은 영어와 한국어를 함께 표시합니다.
+v0.2.0부터는 Paseo 앱의 언어가 한국어이면 한국어로, 그 외에는 영어로 화면을 표시합니다. 데몬 알림은 영어와 한국어를 함께 표시합니다.
 
 ## 준비
 
@@ -23,10 +23,10 @@ v0.1.0 이후 버전에서는 Paseo 앱의 언어가 한국어이면 한국어�
 
 ## 설치
 
-`v0.1.0` 태그로 버전을 고정해 설치합니다.
+`v0.2.0` 태그로 버전을 고정해 설치합니다.
 
 ```sh
-paseo plugin install github:juny0955/paseo-sync --ref v0.1.0
+paseo plugin install github:juny0955/paseo-sync --ref v0.2.0
 paseo plugin ls paseo-sync
 ```
 
@@ -42,7 +42,7 @@ paseo plugin ls paseo-sync
 이미 연결한 원격 데몬의 주소를 셸 변수 `PASEO_HOST`에 지정했다면 CLI에서 직접 설치할 수도 있습니다.
 
 ```sh
-paseo --host "$PASEO_HOST" plugin install github:juny0955/paseo-sync --ref v0.1.0
+paseo --host "$PASEO_HOST" plugin install github:juny0955/paseo-sync --ref v0.2.0
 paseo --host "$PASEO_HOST" plugin ls paseo-sync
 ```
 
@@ -53,7 +53,7 @@ paseo --host "$PASEO_HOST" plugin ls paseo-sync
 Git으로 설치한 플러그인은 각 호스트에서 다음 명령으로 업데이트합니다.
 
 ```sh
-paseo plugin update paseo-sync --ref v0.1.0
+paseo plugin update paseo-sync --ref v0.2.0
 paseo plugin ls paseo-sync
 ```
 
@@ -102,7 +102,7 @@ GIT_TERMINAL_PROMPT=0 git ls-remote --heads 'git@github.com:OWNER/PRIVATE-REPO.g
 
 ## 호스트별 프로필 선택
 
-호스트별 프로필 선택은 v0.1.0 이후에 추가되었습니다. 기본값은 **전체 (새 프로필 포함)** 입니다. 기존 호스트도 선택을 바꾸기 전까지 같은 방식으로 동기화합니다.
+호스트별 프로필 선택은 v0.2.0에서 추가되었습니다. 기본값은 **전체 (새 프로필 포함)** 입니다. 기존 호스트도 선택을 바꾸기 전까지 같은 방식으로 동기화합니다.
 
 1. 상단에서 호스트를 고르고 **프로필 → 선택한 것만**을 누릅니다.
 2. 로컬 또는 저장소 목록에서 필요한 프로필을 체크하고 **저장**합니다. 예를 들어 맥북에서는 전체를 선택하고 VPS에서는 Developer만 선택할 수 있습니다.
