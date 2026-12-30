@@ -208,6 +208,11 @@ export async function applySync(
         // 응답을 못 받았으면 원격에 반영됐는지 알 수 없다.
         throw ["timeout", "network", "unknown"].includes(error.code) ? new SyncError("partial") : error;
       });
+      // push 동안 로컬이 바뀌면 다운로드와 기준 저장을 중단한다.
+      const saved = await readLocal(paseo).catch(() => {
+        throw new SyncError("partial");
+      });
+      if (snapshotToken(settings, repo.head, saved, base) !== token) throw new SyncError("partial");
     }
     await applyProfileChanges(
       paseo,

@@ -35,6 +35,7 @@ function host(name: string, initial: SyncProfile[] = []) {
     profiles: structuredClone(initial),
     backups: [] as SyncProfile[][],
     onBackup: async () => {},
+    onGet: () => {},
     onPatch: () => {},
     preview: (target = { url: `git@example.test:${bare}`, branch: "main" }): Promise<{ token: string; changes: SyncChange[] }> =>
       handlers.get(previewSyncRpc)!(previewSyncRpc.input.parse(target), { paseo }),
@@ -50,7 +51,10 @@ function host(name: string, initial: SyncProfile[] = []) {
   };
   const paseo = {
     config: {
-      get: async () => ({ config: { providers: { "my-codex": { extends: "codex" } }, agentProfiles: structuredClone(self.profiles) } }),
+      get: async () => {
+        self.onGet();
+        return { config: { providers: { "my-codex": { extends: "codex" } }, agentProfiles: structuredClone(self.profiles) } };
+      },
       patch: async (patch: { agentProfiles: SyncProfile[] }) => {
         self.onPatch();
         self.profiles = patch.agentProfiles.map(({ options, systemPrompt, ...rest }) => ({
@@ -335,4 +339,17 @@ test("작업 중에는 적용과 저장소 연결을 즉시 거절하고, 실패
   assert.deepEqual(await a.apply(token), { count: 1 });
   assert.match(readFileSync(join(a.dataDir, "git.json"), "utf8"), /main/);
   assert.deepEqual([previewSyncRpc.permissions, applySyncRpc.permissions], [["daemon.manage"], ["daemon.manage"]]);
+});
+
+test("push 중 편집된 로컬 프로필은 보존하고 기준을 확정하지 않는다", async () => {
+  const a = host("a", [profile("1")]);
+  const b = host("b", [profile("2")]);
+  await a.sync();
+  const before = head();
+  b.onGet = () => {
+    if (head() !== before) b.profiles[0].name = "edited";
+  };
+  await assert.rejects(b.sync(), fails(MESSAGES.partial));
+  assert.deepEqual(b.names(), { 2: "edited" });
+  assert.deepEqual(readdirSync(b.dataDir), ["git.json"]);
 });

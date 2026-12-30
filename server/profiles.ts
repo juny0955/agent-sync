@@ -244,19 +244,25 @@ async function applyChanges(paseo: ConfigApi, input: readonly ProfileChange[]): 
     }),
     ...changes.flatMap(({ expected, next }) => (!expected && next ? [toWrite(next)] : [])),
   ];
-  // shortcut: config.patch has no revision check, so another client's write between get and patch is
-  // overwritten; pass the revision here once the SDK offers one.
-  const { config } = await paseo.config.patch({ agentProfiles });
-
   const comparable = (profile: RawProfile) =>
     canonicalJson(byId.has(profile.id) ? parseProfile(profile) : withoutFeatureValuesCopy(profile));
-  const saved = config.agentProfiles ?? [];
-  if (
-    saved.length !== agentProfiles.length ||
-    saved.some((profile, index) => comparable(profile) !== comparable(agentProfiles[index]))
-  ) {
-    throw new ProfileSyncError("unverified", "저장된 프로필이 요청과 다릅니다. 현재 프로필을 확인하세요.");
+  const expected = agentProfiles.map(comparable);
+  const matches = (saved: RawProfile[]) =>
+    saved.length === expected.length && saved.every((profile, index) => comparable(profile) === expected[index]);
+
+  // shortcut: another writer can still race the final read, use CAS when the SDK supports it.
+  const snapshot = canonicalJson(current);
+  if (snapshot !== canonicalJson((await paseo.config.get()).config.agentProfiles ?? [])) {
+    throw new ProfileSyncError("stale", "프로필 목록이 그사이 변경되었습니다. 다시 조회하세요.");
   }
+  const { config } = await paseo.config.patch({ agentProfiles });
+  try {
+    const saved = await paseo.config.get();
+    if (matches(config.agentProfiles ?? []) && matches(saved.config.agentProfiles ?? [])) return;
+  } catch {
+    // A failed read or invalid data after patch also leaves the write unverified.
+  }
+  throw new ProfileSyncError("unverified", "저장된 프로필을 검증하지 못했습니다. 현재 프로필을 확인하세요.");
 }
 
 let queue: Promise<unknown> = Promise.resolve();

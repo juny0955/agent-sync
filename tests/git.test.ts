@@ -215,3 +215,19 @@ test("profiles/의 심볼릭 링크와 예상 밖 파일을 거부한다", async
     await assert.rejects(withRemoteProfiles(dataDir, settings, async () => {}), code("content"));
   }
 });
+
+test("검토 후 삭제된 브랜치를 되살리거나 새로 생긴 브랜치를 덮어쓰지 않는다", async () => {
+  seed({ "a.txt": "1" });
+  const old = run(bare, "rev-parse", "main").trim();
+  await withRemoteProfiles(dataDir, settings, async (remote) => {
+    run(bare, "update-ref", "-d", "refs/heads/main");
+    await assert.rejects(remote.push([], "deleted"), code("conflict"));
+    assert.equal(run(bare, "branch"), "");
+  });
+  await withRemoteProfiles(dataDir, settings, async (remote) => {
+    assert.equal(remote.head, null);
+    run(bare, "update-ref", "refs/heads/main", old);
+    await assert.rejects(remote.push([], "created"), code("conflict"));
+    assert.equal(run(bare, "rev-parse", "main").trim(), old);
+  });
+});
