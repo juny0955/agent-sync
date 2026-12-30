@@ -1,6 +1,6 @@
 {
   "id": "paseo-sync",
-  "name": "Paseo Sync",
+  "name": "Agent Sync",
   "description": "Sync selected Paseo agent profiles across hosts through Git, review conflicts, and restore local backups.",
   "requirements": {
     "paseo": ">=0.23.0"

@@ -13,7 +13,7 @@ function SyncItem({ currentScreen, openScreen }: PluginSidebarItemProps) {
 }
 
 export default function contribute(client: PluginClientContext) {
-  client.addScreen({ id: "sync", title: "Paseo Sync", Component: SyncScreen });
-  client.addSidebarHeaderItem({ id: "sync", title: "Paseo Sync", Component: SyncItem });
+  client.addScreen({ id: "sync", title: "Agent Sync", Component: SyncScreen });
+  client.addSidebarHeaderItem({ id: "sync", title: "Agent Sync", Component: SyncItem });
   return () => {};
 }

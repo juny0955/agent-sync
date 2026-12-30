@@ -240,7 +240,7 @@ function SyncForm({ theme, layout, host, params, openScreen }: PluginScreenProps
           {!layout.compact && (
             <>
               <Icon name="RefreshCw" size={20} color={colors.foreground} />
-              <Text accessibilityRole="header" style={[heading, { fontSize: theme.fontSize?.xl ?? 20 }]}>Paseo Sync</Text>
+              <Text accessibilityRole="header" style={[heading, { fontSize: theme.fontSize?.xl ?? 20 }]}>Agent Sync</Text>
             </>
           )}
           <View style={{ flex: 1, flexDirection: "row", alignItems: "center", justifyContent: layout.compact ? "flex-start" : "flex-end", gap: 6 }}>

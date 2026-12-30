@@ -100,7 +100,7 @@ export async function registerAuto(server: PluginServerContext) {
     if (stopped) return;
     try {
       await server.notifications.send({
-        title: "Paseo Sync", body: messages[reason], key: "auto-" + reason,
+        title: "Agent Sync", body: messages[reason], key: "auto-" + reason,
         open: { type: "screen", screenId: "sync" },
       });
     } catch {

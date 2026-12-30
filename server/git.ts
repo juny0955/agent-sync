@@ -46,7 +46,7 @@ const GIT_CONFIG = [
   "commit.gpgSign=false",
   "push.gpgSign=false",
   "submodule.recurse=false",
-  "user.name=Paseo Sync",
+  "user.name=Agent Sync",
   "user.email=paseo-sync@localhost",
 ].flatMap((entry) => ["-c", entry]);
 

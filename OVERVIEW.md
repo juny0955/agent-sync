@@ -1,4 +1,4 @@
-# Paseo Sync
+# Agent Sync
 
 Sync Paseo agent profiles between hosts through a Git repository you control, manually or on a schedule, with per-host profile selection and local backups. The interface follows the Paseo app language, with Korean support and English as the default. Daemon notifications include both languages.
 

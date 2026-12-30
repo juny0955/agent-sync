@@ -1,4 +1,4 @@
-# Paseo Sync
+# Agent Sync
 
 [English](README.md) · **한국어** · [플러그인 소개](OVERVIEW.ko.md)
 
@@ -23,14 +23,14 @@ v0.2.0부터는 Paseo 앱의 언어가 한국어이면 한국어로, 그 외에�
 
 ## 설치
 
-`v0.2.0` 태그로 버전을 고정해 설치합니다.
+`v0.2.1` 태그로 버전을 고정해 설치합니다.
 
 ```sh
-paseo plugin install github:juny0955/paseo-sync --ref v0.2.0
+paseo plugin install github:juny0955/paseo-sync --ref v0.2.1
 paseo plugin ls paseo-sync
 ```
 
-설치 후 Paseo 사이드바에서 **Paseo Sync**를 엽니다. 사용하려면 해당 호스트의 `daemon.manage` 권한이 필요합니다.
+설치 후 Paseo 사이드바에서 **Agent Sync**를 엽니다. 사용하려면 해당 호스트의 `daemon.manage` 권한이 필요합니다.
 
 ### 맥북과 VPS 각각 설치
 
@@ -42,7 +42,7 @@ paseo plugin ls paseo-sync
 이미 연결한 원격 데몬의 주소를 셸 변수 `PASEO_HOST`에 지정했다면 CLI에서 직접 설치할 수도 있습니다.
 
 ```sh
-paseo --host "$PASEO_HOST" plugin install github:juny0955/paseo-sync --ref v0.2.0
+paseo --host "$PASEO_HOST" plugin install github:juny0955/paseo-sync --ref v0.2.1
 paseo --host "$PASEO_HOST" plugin ls paseo-sync
 ```
 
@@ -50,10 +50,12 @@ paseo --host "$PASEO_HOST" plugin ls paseo-sync
 
 ## 업데이트
 
+v0.2.1부터 Paseo Sync의 표시 이름이 Agent Sync로 바뀌었습니다. 플러그인 ID는 `paseo-sync` 그대로입니다. 업데이트 전에 `paseo plugin ls paseo-sync`로 출처가 `juny0955/paseo-sync` 또는 `juny0955/sync`인지 확인하세요. 설정과 백업을 유지하려면 삭제 없이 업데이트하세요. 레지스트리에서 설치한 경우 새 버전이 승인된 뒤 `paseo plugin update paseo-sync`를 실행하세요.
+
 Git으로 설치한 플러그인은 각 호스트에서 다음 명령으로 업데이트합니다.
 
 ```sh
-paseo plugin update paseo-sync --ref v0.2.0
+paseo plugin update paseo-sync --ref v0.2.1
 paseo plugin ls paseo-sync
 ```
 
@@ -95,7 +97,7 @@ GIT_TERMINAL_PROMPT=0 git ls-remote --heads 'git@github.com:OWNER/PRIVATE-REPO.g
 ## 프로필 저장소 연결
 
 1. 프로필 전용 **비공개** 저장소를 새로 만듭니다. 플러그인 코드 저장소와 별개이며, 플러그인은 저장소의 공개 여부를 확인하지 않습니다. 비어 있거나 `main` 브랜치가 있어야 합니다.
-2. **Paseo Sync**에서 저장소 주소를 입력하고 **연결 확인 및 저장**을 누릅니다(**동기화** 또는 **설정** 탭).
+2. **Agent Sync**에서 저장소 주소를 입력하고 **연결 확인 및 저장**을 누릅니다(**동기화** 또는 **설정** 탭).
 3. 다른 호스트에도 같은 주소를 연결합니다. **설정** 탭의 **다른 호스트에서 사용**을 누른 뒤 상단에서 호스트를 바꾸면 주소가 제안됩니다. 이때 주소가 화면 URL에 포함됩니다.
 
 브랜치는 `main`만 사용합니다. 연결 확인에 성공해도 브랜치 보호 규칙이나 서버 훅 때문에 실제 push는 거부될 수 있습니다.
@@ -165,7 +167,7 @@ GIT_TERMINAL_PROMPT=0 git ls-remote --heads 'git@github.com:OWNER/PRIVATE-REPO.g
 | 증상 | 확인할 것 |
 | --- | --- |
 | 설치 실패 | `paseo --version`이 0.23.0 이상인지, 데몬 호스트에서 GitHub에 접속되는지, 태그 이름이 맞는지 |
-| 사이드바에 Paseo Sync가 없음 | **Enable plugins**, `paseo plugin ls paseo-sync`, `paseo plugin logs paseo-sync`, 앱에서 선택한 호스트 |
+| 사이드바에 Agent Sync가 없음 | **Enable plugins**, `paseo plugin ls paseo-sync`, `paseo plugin logs paseo-sync`, 앱에서 선택한 호스트 |
 | 동기화 버튼이 비활성화됨 | 진행 중인 작업이 있는지, `daemon.manage` 권한, **상태 다시 확인** |
 | Git 인증 실패 | 데몬 사용자의 SSH 키 또는 credential helper ([Git 인증](#git-인증)) |
 | SSH 호스트 키 오류 | 데몬 사용자의 `known_hosts` |
