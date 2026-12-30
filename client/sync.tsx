@@ -1,17 +1,14 @@
 import type { PluginScreenProps } from "@getpaseo/plugin/client";
 import { useRpc } from "@getpaseo/plugin/client";
 import { ScrollView } from "@getpaseo/plugin/client/ui";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { Pressable, Text, TextInput, View } from "react-native";
-import { connectGitRpc, getGitSettingsRpc, GIT_ERROR_MESSAGES, GIT_INPUT_MESSAGES } from "../shared/git";
+import { Text, TextInput, View } from "react-native";
+import { connectGitRpc, getGitSettingsRpc } from "../shared/git";
 import { listProfilesRpc } from "../shared/profiles";
-
-const KNOWN_GIT_ERRORS = [...Object.values(GIT_ERROR_MESSAGES), ...Object.values(GIT_INPUT_MESSAGES)];
-
-// 원본 오류에는 주소 등이 섞일 수 있어, 알려진 고정 문구만 골라 보여준다.
-const gitErrorText = (error: Error, fallback: string) =>
-  KNOWN_GIT_ERRORS.find((message) => error.message.endsWith(message)) ?? fallback;
+import { BackupPanel, backupsKey } from "./backup-panel";
+import { SyncPanel } from "./sync-panel";
+import { createUi, operationKey, safeErrorText, type Notice } from "./ui";
 
 export function SyncScreen(props: PluginScreenProps) {
   // 호스트가 바뀌면 이전 호스트의 입력값과 저장 상태를 버린다.
@@ -27,7 +24,8 @@ function SyncForm({ theme, layout, host }: PluginScreenProps) {
 
   const settingsKey = ["paseo-sync", "git", host.id];
   const settings = useQuery({ queryKey: settingsKey, queryFn: () => getSettings({}) });
-  const profiles = useQuery({ queryKey: ["paseo-sync", "profiles", host.id], queryFn: () => listProfiles({}) });
+  const profilesKey = ["paseo-sync", "profiles", host.id];
+  const profiles = useQuery({ queryKey: profilesKey, queryFn: () => listProfiles({}) });
 
   // null: 사용자가 편집하지 않아 저장값을 그대로 보여주는 상태
   const [urlDraft, setUrlDraft] = useState<string | null>(null);
@@ -35,22 +33,43 @@ function SyncForm({ theme, layout, host }: PluginScreenProps) {
   const url = urlDraft ?? settings.data?.url ?? "";
   const branch = branchDraft ?? (settings.data?.branch || "main");
 
+  // 저장소를 연결하거나 적용이 끝나면 revision을 올려 두 패널의 미리보기를 버린다.
+  const [revision, setRevision] = useState(0);
+  const [notice, setNotice] = useState<Notice | null>(null);
+  const finish = (next: Notice | null) => {
+    setNotice(next);
+    setRevision((value) => value + 1);
+  };
+  const onFinished = (next: Notice) => {
+    finish(next);
+    void queryClient.invalidateQueries({ queryKey: settingsKey });
+    void queryClient.invalidateQueries({ queryKey: profilesKey });
+    void queryClient.invalidateQueries({ queryKey: backupsKey(host.id) });
+  };
+
   const connect = useMutation({
+    mutationKey: operationKey(host.id),
     mutationFn: connectGit,
     onSuccess: async (saved) => {
       await queryClient.cancelQueries({ queryKey: settingsKey });
       queryClient.setQueryData(settingsKey, saved);
       setUrlDraft(null);
       setBranchDraft(null);
+      finish(null);
     },
   });
-  const busy = settings.isLoading || connect.isPending;
+  const operating = useIsMutating({ mutationKey: operationKey(host.id) }) > 0;
+  const busy = settings.isLoading || operating;
+  const edited =
+    settings.data && (url.trim() !== settings.data.url || branch.trim() !== (settings.data.branch || "main"));
+  const blocked = !settings.data?.url
+    ? "먼저 Git 저장소를 연결해 주세요."
+    : edited
+      ? "저장하지 않은 연결 설정이 있습니다. 연결을 확인하고 저장한 뒤 동기화해 주세요."
+      : null;
   const cannotConnect = busy || !url.trim() || !branch.trim();
 
-  const text = { color: colors.foreground };
-  const muted = { color: colors.foregroundMuted };
-  const danger = { color: colors.statusDanger };
-  const heading = { color: colors.foreground, fontSize: theme.fontSize?.lg ?? 18, fontWeight: "600" as const };
+  const { text, muted, danger, success, heading, card, button } = createUi(theme);
   const input = {
     color: colors.foreground,
     backgroundColor: colors.surface1,
@@ -59,25 +78,6 @@ function SyncForm({ theme, layout, host }: PluginScreenProps) {
     borderRadius: 8,
     padding: 10,
   };
-
-  const button = (label: string, disabled: boolean, onPress: () => void) => (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityState={{ disabled }}
-      disabled={disabled}
-      onPress={onPress}
-      style={{
-        alignSelf: "flex-start",
-        paddingVertical: 10,
-        paddingHorizontal: 14,
-        borderRadius: 8,
-        backgroundColor: colors.accent,
-        opacity: disabled ? 0.5 : 1,
-      }}
-    >
-      <Text style={{ color: colors.accentForeground }}>{label}</Text>
-    </Pressable>
-  );
 
   const field = (label: string, value: string, onChange: (value: string) => void, placeholder: string) => (
     <View style={{ gap: 4 }}>
@@ -119,26 +119,36 @@ function SyncForm({ theme, layout, host }: PluginScreenProps) {
         {settings.isError && (
           <View style={{ gap: 8 }}>
             <Text accessibilityLiveRegion="polite" style={danger}>
-              {gitErrorText(settings.error, "저장값을 불러오지 못했습니다. 호스트 연결과 권한을 확인하세요.")}
+              {safeErrorText(settings.error, "저장값을 불러오지 못했습니다. 호스트 연결과 권한을 확인하세요.")}
             </Text>
             {button("저장값 다시 불러오기", settings.isFetching, () => void settings.refetch())}
           </View>
         )}
         {connect.isError && (
           <Text accessibilityLiveRegion="polite" style={danger}>
-            {gitErrorText(
+            {safeErrorText(
               connect.error,
               "연결하거나 저장하지 못했습니다. 주소와 브랜치, 호스트의 Git 인증 설정, 권한을 확인하세요.",
             )}
           </Text>
         )}
         {connect.isSuccess && (
-          <Text accessibilityLiveRegion="polite" style={{ color: colors.statusSuccess }}>
+          <Text accessibilityLiveRegion="polite" style={success}>
             연결을 확인하고 저장했습니다. 쓰기 권한은 사전 점검 결과이며, 실제 push가 브랜치 보호 규칙이나 서버 훅을 통과한다고 보장하지는 않습니다.
           </Text>
         )}
-        <Text style={muted}>동기화 기능은 아직 지원하지 않습니다.</Text>
       </View>
+
+      <SyncPanel
+        key={JSON.stringify(["sync", revision, settings.data])}
+        theme={theme}
+        hostId={host.id}
+        busy={busy}
+        notice={notice?.section === "sync" ? notice : null}
+        onFinished={onFinished}
+        blocked={blocked}
+        target={{ url: url.trim(), branch: branch.trim() }}
+      />
 
       <View style={{ gap: 8 }}>
         <Text accessibilityRole="header" style={heading}>
@@ -155,10 +165,7 @@ function SyncForm({ theme, layout, host }: PluginScreenProps) {
         )}
         {profiles.data?.profiles.length === 0 && <Text style={muted}>등록된 프로필이 없습니다.</Text>}
         {profiles.data?.profiles.map((profile) => (
-          <View
-            key={profile.id}
-            style={{ padding: 10, borderRadius: 8, borderWidth: 1, borderColor: colors.border }}
-          >
+          <View key={profile.id} style={card}>
             <Text style={text}>{profile.name}</Text>
             <Text style={muted}>
               {profile.provider}
@@ -167,6 +174,15 @@ function SyncForm({ theme, layout, host }: PluginScreenProps) {
           </View>
         ))}
       </View>
+
+      <BackupPanel
+        key={`backup-${revision}`}
+        theme={theme}
+        hostId={host.id}
+        busy={busy}
+        notice={notice?.section === "backup" ? notice : null}
+        onFinished={onFinished}
+      />
     </ScrollView>
   );
 }
