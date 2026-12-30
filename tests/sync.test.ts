@@ -8,6 +8,7 @@ import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { registerGit } from "../server/git";
 import { withProfileLock } from "../server/operation";
 import { profileFilePath, type SyncProfile } from "../server/profiles";
+import { getSelectionRpc, listRemoteProfilesRpc, setSelectionRpc, type Selection } from "../shared/selection";
 import { registerSync } from "../server/sync";
 import { connectGitRpc, GIT_INPUT_MESSAGES } from "../shared/git";
 import { applySyncRpc, previewSyncRpc, SYNC_ERROR_MESSAGES as MESSAGES, type SyncChange } from "../shared/sync";
@@ -41,6 +42,10 @@ function host(name: string, initial: SyncProfile[] = []) {
       handlers.get(previewSyncRpc)!(previewSyncRpc.input.parse(target), { paseo }),
     apply: (token: string, choices: Record<string, "local" | "remote"> = {}): Promise<{ count: number }> =>
       handlers.get(applySyncRpc)!({ token, resolutions: Object.entries(choices).map(([id, choice]) => ({ id, choice })) }, { paseo }),
+    selection: () => handlers.get(getSelectionRpc)!({}, { paseo }),
+    select: (ids: Selection, expected: Selection = null) =>
+      handlers.get(setSelectionRpc)!(setSelectionRpc.input.parse({ ids, expected }), { paseo }),
+    remote: () => handlers.get(listRemoteProfilesRpc)!({ url: `git@example.test:${bare}`, branch: "main" }, { paseo }),
     connect: () => handlers.get(connectGitRpc)!({ url: `git@example.test:${bare}`, branch: "main" }, { paseo }),
     async sync(choices: Record<string, "local" | "remote"> = {}) {
       const { token, changes } = previewSyncRpc.output.parse(await self.preview());
@@ -333,6 +338,7 @@ test("작업 중에는 적용과 저장소 연결을 즉시 거절하고, 실패
   const held = withProfileLock(() => new Promise<void>((_, reject) => (release = () => reject(new Error("x")))));
   await assert.rejects(a.apply(token), fails(MESSAGES.busy));
   await assert.rejects(a.connect(), fails(MESSAGES.busy));
+  await assert.rejects(a.select([]), fails(MESSAGES.busy));
   release();
   await assert.rejects(held, fails("x"));
   await a.connect();
@@ -354,4 +360,60 @@ test("push 중 편집된 로컬 프로필은 보존하고 기준을 확정하지
   assert.deepEqual(readdirSync(b.dataDir).sort(), ["git.json", "history.json"]);
   const { entries } = JSON.parse(readFileSync(join(b.dataDir, "history.json"), "utf8"));
   assert.equal(entries[0].result, "unverified");
+});
+
+test("호스트별 선택은 양방향에 적용하고 백업에는 제외한 로컬 프로필도 남긴다", async () => {
+  const a = host("a", [profile("a", "same", { notes: "private", systemPrompt: "instructions" }), profile("shared")]);
+  await a.sync();
+  const b = host("b", [profile("b", "same"), profile("upload"), profile("unsafe", "local", { options: { apiKey: "secret" } })]);
+  assert.deepEqual(await b.selection(), { ids: null });
+  const remote = listRemoteProfilesRpc.output.parse(await b.remote());
+  assert.equal(remote.profiles.length, 2);
+  assert.doesNotMatch(JSON.stringify(await b.remote()), /private|instructions/);
+  await b.select(["upload", "shared"]);
+  assert.deepEqual(await b.selection(), { ids: ["shared", "upload"] });
+  assert.deepEqual(await b.sync(), { upload: "upload", shared: "download" });
+  assert.deepEqual(b.names(), { b: "same", upload: "upload", shared: "shared", unsafe: "local" });
+  assert.deepEqual(b.backups, [[profile("b", "same"), profile("upload")]]);
+  assert.deepEqual(await a.sync(), { upload: "download" });
+  a.profiles.push(profile("new"));
+  await a.sync();
+  assert.deepEqual(await b.sync(), {});
+  assert.deepEqual(await a.selection(), { ids: null });
+});
+
+test("제외와 재선택 사이의 삭제를 전파하지 않고 계속 선택한 프로필의 비교 기준을 유지한다", async () => {
+  const a = host("a", [profile("1"), profile("2"), profile("3")]);
+  await a.sync();
+  const b = host("b");
+  await b.sync();
+  await b.select(["1"]);
+  b.profiles = [profile("1"), profile("2")];
+  b.profiles[1].name = "local";
+  a.profiles[0].name = "new";
+  a.profiles[1].name = "remote";
+  await a.sync();
+  assert.deepEqual((await b.preview()).changes.map(c => c.id), ["1"]);
+  await b.select(null, ["1"]);
+  assert.deepEqual(await b.sync({ 2: "local" }), { 1: "download", 2: "conflict", 3: "download" });
+  assert.deepEqual(b.names(), { 1: "new", 2: "local", 3: "3" });
+  await b.select([]);
+  b.profiles = [];
+  const before = head();
+  assert.deepEqual(await b.sync(), {});
+  assert.equal(head(), before);
+  assert.deepEqual(b.profiles, []);
+});
+
+test("선택 변경은 적용 대기 중인 미리보기를 무효화하고 손상된 설정은 전체 동기화를 막는다", async () => {
+  const a = host("a", [profile("1")]);
+  const { token } = await a.preview();
+  await a.select(["1"]);
+  await assert.rejects(a.apply(token), fails(MESSAGES.stale));
+  await assert.rejects(a.select(null), fails(MESSAGES.selection_stale));
+  assert.deepEqual(await a.selection(), { ids: ["1"] });
+  writeFileSync(join(a.dataDir, "selection.json"), "{}");
+  await assert.rejects(a.preview(), fails(MESSAGES.selection));
+  assert.equal(head(), "");
+  assert.deepEqual(a.backups, []);
 });

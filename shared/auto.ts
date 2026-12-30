@@ -1,5 +1,6 @@
 import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
+import { selectionSchema } from "./selection";
 import { gitSettingsSchema } from "./git";
 
 export const intervalMinutesSchema = z.union([
@@ -25,6 +26,6 @@ export const getAutoSyncRpc = defineRpc({
 export const setAutoSyncRpc = defineRpc({
   name: "auto.set",
   permissions: ["daemon.manage"],
-  input: gitSettingsSchema.extend({ enabled: z.boolean(), intervalMinutes: z.number() }),
+  input: gitSettingsSchema.extend({ ids: selectionSchema.shape.ids, enabled: z.boolean(), intervalMinutes: z.number() }),
   output: status,
 });

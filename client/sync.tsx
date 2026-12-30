@@ -1,12 +1,13 @@
 import type { PluginScreenProps } from "@getpaseo/plugin/client";
 import { useRpc } from "@getpaseo/plugin/client";
-import { Icon, ProviderIcon, ScrollView, SettingsCard } from "@getpaseo/plugin/client/ui";
+import { Icon, ScrollView } from "@getpaseo/plugin/client/ui";
 import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { Pressable, Text, TextInput, View } from "react-native";
 import { getAutoSyncRpc } from "../shared/auto";
 import { connectGitRpc, getGitSettingsRpc, gitUrlError } from "../shared/git";
 import { listProfilesRpc } from "../shared/profiles";
+import { ProfilePanel, useSelection } from "./profile-panel";
 import { AutoPanel } from "./auto-panel";
 import { BackupPanel, backupsKey } from "./backup-panel";
 import { HistoryPanel, historyKey } from "./history-panel";
@@ -116,6 +117,8 @@ function SyncForm({ theme, layout, host, params, openScreen }: PluginScreenProps
   const actionsDisabled = busy || !auto;
   const edited = !!target?.url && url.trim() !== target.url;
   const active = sharing ? "설정" : tab;
+  const selection = useSelection(host.id, active);
+  const ids = selection.data?.ids;
   const connected = !!target?.url && !legacy;
   const editing = !connected || urlDraft !== null || settings.isError;
   const showGit = active === "설정" || (active === "동기화" && (!connected || settings.isError));
@@ -196,6 +199,13 @@ function SyncForm({ theme, layout, host, params, openScreen }: PluginScreenProps
             {button("상태 다시 확인", settings.isFetching, () => void settings.refetch())}
           </View>
         )}
+        {active === "동기화" && (
+          <View style={[card, row]}>
+            <Text style={[text, { flexGrow: 1 }]}>동기화 대상 · {selection.isError ? "조회 실패" :
+              ids === undefined ? "확인 중…" : ids === null ? "전체 (새 프로필 포함)" : "선택한 프로필 " + ids.length + "개"}</Text>
+            {button("프로필 관리", operating, () => selectTab("프로필"), "quiet")}
+          </View>
+        )}
         {showGit && (
           <View style={{ gap: 12 }}>
             <Text accessibilityRole="header" style={heading}>{connected ? "Git 저장소" : "Git 저장소 연결"}</Text>
@@ -257,37 +267,21 @@ function SyncForm({ theme, layout, host, params, openScreen }: PluginScreenProps
         {active === "동기화" && !showGit && target && auto && (
           <>
             {connect.isSuccess && <Text accessibilityLiveRegion="polite" style={success}>저장소를 연결했습니다.</Text>}
-            <SyncPanel key={JSON.stringify([revision, target])}
+            <SyncPanel key={JSON.stringify([revision, target, ids])}
               theme={theme} hostId={host.id} busy={busy} status={auto} compact={layout.compact}
               notice={notice?.section === "sync" ? notice : null} onFinished={onFinished}
               target={target} manage={() => selectTab("설정")} />
-            <AutoPanel key={JSON.stringify([target, auto.enabled, auto.intervalMinutes])}
-              theme={theme} hostId={host.id} target={target} status={auto} busy={busy} refresh={refresh} />
+            <AutoPanel key={JSON.stringify([target, auto.enabled, auto.intervalMinutes, ids])}
+              theme={theme} hostId={host.id} target={target} status={auto} ids={ids ?? null}
+              busy={busy || (!auto.enabled && (selection.isError || ids === undefined || ids?.length === 0))}
+              refresh={refresh} />
           </>
         )}
         {active === "동기화" && <HistoryPanel theme={theme} hostId={host.id} />}
         {active === "프로필" && (
-          <View style={{ gap: 12 }}>
-            <View style={row}>
-              <Text accessibilityRole="header" style={heading}>에이전트 프로필</Text>
-              {button(profiles.isFetching ? "조회 중…" : "새로고침", busy || profiles.isFetching, () => void profiles.refetch(), "quiet")}
-            </View>
-            {profiles.isError && <Text accessibilityLiveRegion="polite" style={danger}>프로필을 조회하지 못했습니다. 호스트 연결과 설정 조회 권한을 확인하세요.</Text>}
-            {profiles.data && (profiles.data.profiles.length === 0 ? <Text style={muted}>등록된 프로필이 없습니다.</Text> : (
-              <SettingsCard>
-                {profiles.data.profiles.map(profile => (
-                  <View key={profile.id} style={{ flexDirection: "row", alignItems: "center", gap: 12, padding: 14 }}>
-                    <ProviderIcon provider={profile.provider} hostId={host.id} size={20} color={colors.foreground} />
-                    <View style={{ gap: 4, flex: 1, minWidth: 0 }}>
-                      <Text style={text}>{profile.name}</Text>
-                      <Text style={muted}>{profile.provider}{profile.model ? ` · ${profile.model}` : ""}</Text>
-                    </View>
-                  </View>
-                ))}
-              </SettingsCard>
-            ))}
-            <Text style={muted}>프로필은 Paseo 설정에서 편집할 수 있습니다.</Text>
-          </View>
+          <ProfilePanel theme={theme} hostId={host.id} busy={busy} selection={selection}
+            profiles={profiles} target={loaded && connected ? target : undefined}
+            settingsError={settings.isError} refresh={refresh} />
         )}
         {active === "백업" && (
           <BackupPanel key={revision} theme={theme} hostId={host.id} busy={actionsDisabled} autoEnabled={!!auto?.enabled}

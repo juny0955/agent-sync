@@ -11,6 +11,8 @@ import { connectGitRpc, GIT_ERROR_MESSAGES } from "../shared/git";
 import { listHistoryRpc } from "../shared/history";
 import { listBackupsRpc, previewRestoreRpc, restoreBackupRpc } from "../shared/protection";
 import { applySyncRpc, previewSyncRpc, SYNC_ERROR_MESSAGES } from "../shared/sync";
+import { setSelectionRpc } from "../shared/selection";
+import { profileFilePath } from "../server/profiles";
 import { withProfileLock } from "../server/operation";
 
 test("자동 동기화 주기, 보호, 재시도 및 수명 주기", async t => {
@@ -79,7 +81,7 @@ test("자동 동기화 주기, 보호, 재시도 및 수명 주기", async t => 
       local, call, stop: () => stop(),
       restart: async () => { await stop(); stop = await start(); },
       status: async () => getAutoSyncRpc.output.parse(await call(getAutoSyncRpc)),
-      set: (extra = {}) => call(setAutoSyncRpc, { ...target, enabled: true, intervalMinutes: 1, ...extra }),
+      set: (extra = {}) => call(setAutoSyncRpc, { ...target, ids: null, enabled: true, intervalMinutes: 1, ...extra }),
       sync: async (resolutions: object[] = []) => {
         const { token } = await call(previewSyncRpc, target);
         return call(applySyncRpc, { token, resolutions });
@@ -202,9 +204,31 @@ test("자동 동기화 주기, 보호, 재시도 및 수명 주기", async t => 
   assert.equal((await a.status()).state, "off");
   assert.equal((await a.status()).lastSyncAt, null);
   await a.set();
+  // 범위 변경은 예약을 취소한다. 재시작 후에도 제외한 양쪽 프로필은 건드리지 않는다.
+  const cancelled = [...timers.values()][0];
+  const beforeSelection = head().trim();
+  await a.call(setSelectionRpc, { ids: ["c"], expected: null });
+  await cancelled();
+  assert.equal(timers.size, 0);
+  assert.equal((await a.status()).enabled, false);
+  a.local.profiles = [profile("local-only", "local"), profile("shared", "c")];
+  await assert.rejects(a.set(), { message: SYNC_ERROR_MESSAGES.selection_stale });
+  await a.set({ ids: ["c"] });
+  await a.restart();
+  await tick();
+  assert.equal((await a.status()).state, "idle");
+  assert.deepEqual(a.local.profiles.map(p => p.id), ["local", "c"]);
+  assert.equal(git("--git-dir", bare, "diff", "--name-status", beforeSelection, "main").trim(), "A\t" + profileFilePath("c"));
+  assert.equal((await a.history())[0].count, 1);
+  rmSync(join(root, "one", "selection.json"));
+  const beforeMissing = head();
+  await tick();
+  assert.equal((await a.status()).message, SYNC_ERROR_MESSAGES.selection_stale);
+  assert.equal(head(), beforeMissing);
+  const previousCheck = (await a.status()).lastCheckAt;
   const queued = [...timers.values()][0];
   await a.stop();
   await queued();
-  assert.equal((await a.status()).lastCheckAt, null);
+  assert.equal((await a.status()).lastCheckAt, previousCheck);
   assert.equal(timers.size, 0);
 });

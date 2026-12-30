@@ -5,13 +5,14 @@ import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { z } from "zod";
 import { getAutoSyncRpc, intervalMinutesSchema, setAutoSyncRpc, type AutoSyncStatus } from "../shared/auto";
 import { gitSettingsSchema, type GitSettings } from "../shared/git";
+import { selectionSchema } from "../shared/selection";
 import { SYNC_ERROR_MESSAGES } from "../shared/sync";
 import { ProfileSyncError } from "./profiles";
 import { GitError, MESSAGES as gitMessages, readGitSettings, validateGitSettings } from "./git";
 import { recordFailure, recordHistory } from "./history";
 import { ProfileBusyError, withProfileLock } from "./operation";
 import { backupProfiles } from "./protection";
-import { applySync, previewSync, SyncError } from "./sync";
+import { applySync, previewSync, readSelection, SyncError } from "./sync";
 
 const messages = {
   conflict: "충돌로 자동 동기화를 일시정지했습니다. 동기화 탭에서 충돌을 해결해 주세요.",
@@ -20,6 +21,7 @@ const messages = {
 };
 const schema = z.object({
   target: gitSettingsSchema,
+  ids: selectionSchema.shape.ids.default(null),
   enabled: z.boolean(),
   intervalMinutes: intervalMinutesSchema,
   pause: z.enum(["conflict", "deletion"]).nullable(),
@@ -28,7 +30,7 @@ const schema = z.object({
 });
 type Settings = z.infer<typeof schema>;
 const defaults = (target: GitSettings): Settings => ({
-  target, enabled: false, intervalMinutes: 5, pause: null, lastSyncAt: null, lastCheckAt: null,
+  target, ids: null, enabled: false, intervalMinutes: 5, pause: null, lastSyncAt: null, lastCheckAt: null,
 });
 
 export async function registerAuto(server: PluginServerContext) {
@@ -125,6 +127,7 @@ export async function registerAuto(server: PluginServerContext) {
     try {
       changeTarget(await readGitSettings(dataDir));
       if (!settings.enabled || stopped) return;
+      if (JSON.stringify(settings.ids) !== JSON.stringify(await readSelection(dataDir))) throw new SyncError("selection_stale");
       const { token, changes } = await previewSync(dataDir, server.paseo, settings.target, true);
       if (stopped) return;
       const pause = changes.some(c => c.action === "conflict") ? "conflict"
@@ -165,7 +168,9 @@ export async function registerAuto(server: PluginServerContext) {
     if (input.url !== target.url || input.branch !== target.branch) throw new SyncError("stale");
     if (input.branch !== "main") throw new GitError("input");
     if (input.enabled && !matches(await validateGitSettings(dataDir, target))) throw new GitError("input");
-    save({ ...settings, enabled: input.enabled, intervalMinutes: interval.data });
+    const ids = input.ids ?? null;
+    if (input.enabled && JSON.stringify(ids) !== JSON.stringify(await readSelection(dataDir))) throw new SyncError("selection_stale");
+    save({ ...settings, ids, enabled: input.enabled, intervalMinutes: interval.data });
     failure = null;
     schedule();
     return status();
@@ -174,7 +179,7 @@ export async function registerAuto(server: PluginServerContext) {
   return {
     changeTarget, success,
     disable() {
-      if (settings.enabled) save({ ...settings, enabled: false });
+      if (settings.enabled || settings.pause) save({ ...settings, enabled: false, pause: null });
       schedule();
     },
     async dispose() {

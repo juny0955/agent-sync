@@ -132,7 +132,7 @@ export function SyncPanel({
           <Text accessibilityLiveRegion="polite" style={text}>
             {changes.length
               ? `변경 ${changes.length}개${conflicts.length ? ` (충돌 ${conflicts.length}개)` : ""}`
-              : "양쪽 프로필이 같습니다. 적용하면 현재 상태를 다음 비교의 기준으로 저장합니다."}
+              : "동기화 대상에 변경이 없습니다. 적용하면 현재 상태를 다음 비교의 기준으로 저장합니다."}
           </Text>
           {changes.map((change) => (
             <View key={change.id} style={card}>
