@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { withProfileLock } from "../server/operation";
 import { backupProfiles, registerProtection } from "../server/protection";
-import { listBackupsRpc, previewRestoreRpc, restoreBackupRpc } from "../shared/protection";
+import { listBackupsRpc, previewRestoreRpc, setRetentionRpc, restoreBackupRpc } from "../shared/protection";
 
 const SECRET = `sk-${"x".repeat(30)}`;
 const a = { id: "a", name: "A", provider: "claude", options: { effort: "high" }, systemPrompt: "hi" };
@@ -41,24 +41,31 @@ const safeError = (code: string) => (error: any) => {
   return true;
 };
 
-beforeEach(() => {
+let stop: () => Promise<void>;
+beforeEach(async () => {
   dataDir = mkdtempSync(join(tmpdir(), "paseo-sync-backup-"));
   stored = [];
   patches = 0;
   failPatch = null;
   handlers = new Map();
-  registerProtection({
+  stop = await start();
+});
+function start() {
+  return registerProtection({
     dataDir,
     handle: (rpc: unknown, handler: Function) => handlers.set(rpc, handler),
     get paseo() {
       throw new Error("must not use the plugin's own privileges");
     },
   } as unknown as PluginServerContext);
+}
+afterEach(async () => {
+  await stop();
+  rmSync(dataDir, { recursive: true, force: true });
 });
-afterEach(() => rmSync(dataDir, { recursive: true, force: true }));
 
 test("requires daemon.manage", () => {
-  for (const rpc of [listBackupsRpc, previewRestoreRpc, restoreBackupRpc]) {
+  for (const rpc of [listBackupsRpc, previewRestoreRpc, setRetentionRpc, restoreBackupRpc]) {
     assert.deepEqual(rpc.permissions, ["daemon.manage"]);
   }
 });
@@ -183,4 +190,64 @@ test("refuses to restore while another operation holds the lock", async () => {
   await withProfileLock(() => assert.rejects(call(restoreBackupRpc, { id, token })));
   assert.equal(patches, 0);
   assert.deepEqual(await call(restoreBackupRpc, { id, token }), { count: 1 });
+});
+
+const day = 86_400_000;
+const snapshot = JSON.stringify({ version: 1, profiles: [a] });
+const aged = (days: number) => backupFile(`${Date.now() - days * day}-00000000-0000-4000-8000-000000000000`);
+const retain = (days: number) => call(setRetentionRpc, { days, confirmed: true });
+
+test("requires confirmation and keeps the latest valid backup beyond the listing limit", async () => {
+  const dir = join(dataDir, "backups");
+  mkdirSync(dir);
+  const newest = aged(10);
+  writeFileSync(newest, snapshot);
+  for (let age = 11; age <= 65; age++) writeFileSync(aged(age), snapshot);
+  writeFileSync(aged(8), "broken");
+  writeFileSync(join(dir, "notes.json"), snapshot);
+  const outside = join(dataDir, "outside");
+  writeFileSync(outside, snapshot);
+  symlinkSync(outside, aged(9));
+  linkSync(outside, aged(70));
+  await stop();
+  stop = await start();
+  assert.equal((await call(listBackupsRpc, {})).days, 0);
+  for (const input of [{ days: 7 }, { days: 7, confirmed: false }, { days: 1, confirmed: true }]) {
+    await assert.rejects(handlers.get(setRetentionRpc)!(input), safeError("retention"));
+  }
+  await withProfileLock(() => assert.rejects(retain(7)));
+  assert.equal(readdirSync(dir).length, 60);
+  assert.deepEqual(await retain(7), { deleted: 55 });
+  assert.equal(readFileSync(newest, "utf8"), snapshot);
+  assert.equal(readdirSync(dir).length, 5);
+});
+
+test("persists retention and cleans on startup and daily until disposed", async t => {
+  await backupProfiles(dataDir, [a]);
+  writeFileSync(aged(40), snapshot);
+  assert.deepEqual(await retain(90), { deleted: 0 });
+  assert.deepEqual(await retain(30), { deleted: 1 });
+  await stop();
+  writeFileSync(aged(45), snapshot);
+  let tick!: () => Promise<void>;
+  const timer = {};
+  t.mock.method(globalThis, "setInterval", (callback: typeof tick, ms: number) => {
+    assert.equal(ms, day);
+    tick = callback;
+    return timer;
+  });
+  const clear = t.mock.method(globalThis, "clearInterval", () => {});
+  stop = await start();
+  assert.equal((await list()).length, 1);
+  writeFileSync(aged(60), snapshot);
+  await withProfileLock(tick);
+  assert.equal((await list()).length, 2);
+  await tick();
+  assert.equal((await list()).length, 1);
+  await retain(0);
+  writeFileSync(aged(60), snapshot);
+  await tick();
+  assert.equal((await list()).length, 2);
+  await stop();
+  assert.equal(clear.mock.calls[0].arguments[0], timer);
 });
