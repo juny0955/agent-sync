@@ -5,19 +5,23 @@ import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/
 import { useEffect, useRef, useState } from "react";
 import { Text, TextInput, View } from "react-native";
 import { getAutoSyncRpc } from "../shared/auto";
-import { connectGitRpc, getGitSettingsRpc } from "../shared/git";
+import { connectGitRpc, getGitSettingsRpc, gitUrlError } from "../shared/git";
 import { listProfilesRpc } from "../shared/profiles";
 import { AutoPanel } from "./auto-panel";
 import { BackupPanel, backupsKey } from "./backup-panel";
 import { SyncPanel } from "./sync-panel";
 import { createUi, operationKey, safeErrorText, type Notice } from "./ui";
 
+function shareable(url: string) {
+  return !gitUrlError(url) && !/[\p{Cc}\p{Cf}]|%(?:0[\da-f]|1[\da-f]|7f)/iu.test(url);
+}
+
 export function SyncScreen(props: PluginScreenProps) {
   // 호스트가 바뀌면 이전 호스트의 입력값과 저장 상태를 버린다.
   return <SyncForm key={props.host.id} {...props} />;
 }
 
-function SyncForm({ theme, layout, host }: PluginScreenProps) {
+function SyncForm({ theme, layout, host, params, openScreen }: PluginScreenProps) {
   const { colors } = theme;
   const queryClient = useQueryClient();
   const getSettings = useRpc(getGitSettingsRpc);
@@ -45,9 +49,15 @@ function SyncForm({ theme, layout, host }: PluginScreenProps) {
 
   // null: 사용자가 편집하지 않아 저장값을 그대로 보여주는 상태
   const [urlDraft, setUrlDraft] = useState<string | null>(null);
-  const [branchDraft, setBranchDraft] = useState<string | null>(null);
-  const url = urlDraft ?? target?.url ?? "";
-  const branch = branchDraft ?? (target?.branch || "main");
+  const { repository, fromHost } = params;
+  const sharing = repository !== undefined || fromHost !== undefined;
+  const valid = !!fromHost && !!repository && shareable(repository);
+  const source = fromHost === host.id;
+  const loaded = settings.isFetchedAfterMount && !settings.isError && !!target;
+  const legacy = !!target && target.branch !== "main";
+  const suggestion = valid && !source && loaded && !target.url ? repository : "";
+  const url = urlDraft ?? (target?.url || suggestion);
+  const clearParams = () => openScreen({ screenId: "sync" });
 
   // 저장소를 연결하거나 적용이 끝나면 revision을 올려 두 패널의 미리보기를 버린다.
   const [revision, setRevision] = useState(0);
@@ -90,21 +100,32 @@ function SyncForm({ theme, layout, host }: PluginScreenProps) {
       await queryClient.cancelQueries({ queryKey: settingsKey });
       queryClient.setQueryData(settingsKey, { target: saved, auto: null });
       setUrlDraft(null);
-      setBranchDraft(null);
+      if (sharing) clearParams();
       finish(null);
     },
   });
   const operating = useIsMutating({ mutationKey: operationKey(host.id) }) > 0;
   const busy = settings.isLoading || (!settings.isFetchedAfterMount && settings.isFetching) || operating || auto?.state === "running";
   const actionsDisabled = busy || !auto;
-  const edited =
-    !!target?.url && (url.trim() !== target.url || branch.trim() !== (target.branch || "main"));
-  const blocked = !target?.url
-    ? "먼저 Git 저장소를 연결해 주세요."
-    : edited
-      ? "저장하지 않은 연결 설정이 있습니다. 연결을 확인하고 저장한 뒤 동기화해 주세요."
-      : null;
-  const cannotConnect = busy || !url.trim() || !branch.trim();
+  const edited = !!target?.url && url.trim() !== target.url;
+  const blocked = legacy
+    ? "기존 브랜치는 지원하지 않습니다. 주소를 확인하고 main으로 다시 연결해 주세요."
+    : !target?.url
+      ? "먼저 Git 저장소를 연결해 주세요."
+      : edited
+        ? "주소를 저장한 뒤 동기화해 주세요."
+        : null;
+  const cannotConnect = busy || !url.trim() || (sharing && !loaded);
+  const canShare = loaded && !legacy && urlDraft === null && !connect.isError && shareable(target.url);
+
+  function sharingMessage() {
+    if (!valid) return "유효하지 않은 저장소 제안입니다.";
+    if (source) return "상단에서 다른 호스트를 선택하세요.";
+    if (!loaded) return "저장된 연결을 확인해야 합니다.";
+    if (!target.url) return "주소를 확인하고 저장하세요. 인증과 자동 동기화 동의는 호스트별로 필요합니다.";
+    if (target.url !== repository) return "저장소가 다릅니다. 기존 연결을 유지합니다.";
+    return legacy ? "같은 주소입니다. main으로 다시 연결해 주세요." : "이미 같은 저장소에 연결되어 있습니다.";
+  }
 
   const { text, muted, danger, success, heading, card, button } = createUi(theme);
   const input = {
@@ -116,26 +137,6 @@ function SyncForm({ theme, layout, host }: PluginScreenProps) {
     padding: 10,
   };
 
-  const field = (label: string, value: string, onChange: (value: string) => void, placeholder: string) => (
-    <View style={{ gap: 4 }}>
-      <Text style={muted}>{label}</Text>
-      <TextInput
-        accessibilityLabel={label}
-        autoCapitalize="none"
-        autoCorrect={false}
-        editable={!busy}
-        value={value}
-        onChangeText={(next) => {
-          connect.reset();
-          onChange(next);
-        }}
-        placeholder={placeholder}
-        placeholderTextColor={colors.foregroundMuted}
-        style={input}
-      />
-    </View>
-  );
-
   return (
     <ScrollView
       style={{ flex: 1, backgroundColor: colors.surface0 }}
@@ -146,12 +147,46 @@ function SyncForm({ theme, layout, host }: PluginScreenProps) {
         <Text accessibilityRole="header" style={heading}>
           Git 저장소
         </Text>
-        {field("저장소 주소 (HTTPS 또는 SSH)", url, setUrlDraft, "git@github.com:owner/repo.git")}
-        <Text style={muted}>주소에 토큰이나 비밀번호를 넣지 마세요.</Text>
-        {field("브랜치", branch, setBranchDraft, "main")}
+        <Text style={muted}>main 브랜치만 사용합니다. 주소에 토큰이나 비밀번호를 넣지 마세요.</Text>
+        {sharing && (
+          <View style={card}>
+            {valid && <Text style={text}>제안 주소: {repository}</Text>}
+            <Text style={muted}>
+              {sharingMessage()}
+            </Text>
+            {button(!source && loaded && target.url ? "완료" : "취소", connect.isPending, () => {
+              setUrlDraft(null);
+              connect.reset();
+              clearParams();
+            })}
+          </View>
+        )}
+        <Text style={muted}>저장소 주소 (HTTPS 또는 SSH)</Text>
+        <TextInput
+          accessibilityLabel="저장소 주소 (HTTPS 또는 SSH)"
+          autoCapitalize="none"
+          autoCorrect={false}
+          editable={!busy}
+          value={url}
+          onChangeText={(next) => {
+            connect.reset();
+            setUrlDraft(next);
+          }}
+          placeholder="git@github.com:owner/repo.git"
+          placeholderTextColor={colors.foregroundMuted}
+          style={input}
+        />
         {edited && <Text style={muted}>새 대상이 저장되면 자동 동기화가 꺼집니다. 그전까지는 기존 설정이 유지됩니다.</Text>}
         {button(connect.isPending ? "확인 중…" : "연결 확인 및 저장", cannotConnect, () =>
-          connect.mutate({ url: url.trim(), branch: branch.trim() }),
+          connect.mutate({ url: url.trim(), branch: "main" }),
+        )}
+        {!sharing && canShare && (
+          <View style={{ gap: 8 }}>
+            <Text style={muted}>다른 호스트에서 사용하면 저장소 주소가 화면 URL에 포함됩니다.</Text>
+            {button("다른 호스트에서 사용", busy, () =>
+              openScreen({ screenId: "sync", params: { repository: target.url, fromHost: host.id } }),
+            )}
+          </View>
         )}
         {settings.isLoading && <Text style={muted}>저장값을 불러오는 중…</Text>}
         {settings.isError && (
@@ -166,7 +201,7 @@ function SyncForm({ theme, layout, host }: PluginScreenProps) {
           <Text accessibilityLiveRegion="polite" style={danger}>
             {safeErrorText(
               connect.error,
-              "연결하거나 저장하지 못했습니다. 주소와 브랜치, 호스트의 Git 인증 설정, 권한을 확인하세요.",
+              "연결하거나 저장하지 못했습니다. 주소와 호스트의 Git 인증 설정, 권한을 확인하세요.",
             )}
           </Text>
         )}
@@ -177,7 +212,7 @@ function SyncForm({ theme, layout, host }: PluginScreenProps) {
         )}
       </View>
 
-      {auto && target ? (
+      {auto && target && !legacy && (
         <AutoPanel
           key={JSON.stringify([target, auto.enabled, auto.intervalMinutes])}
           theme={theme}
@@ -189,7 +224,8 @@ function SyncForm({ theme, layout, host }: PluginScreenProps) {
           busy={busy}
           refresh={refresh}
         />
-      ) : (
+      )}
+      {!auto && (
         <View style={{ gap: 8 }}>
           <Text accessibilityLiveRegion="polite" style={muted}>
             {settings.isFetching ? "자동 동기화 상태 확인 중…" : "자동 동기화 상태를 확인할 수 없어 동기화와 복원을 잠시 막았습니다."}
@@ -206,7 +242,7 @@ function SyncForm({ theme, layout, host }: PluginScreenProps) {
         notice={notice?.section === "sync" ? notice : null}
         onFinished={onFinished}
         blocked={blocked}
-        target={{ url: url.trim(), branch: branch.trim() }}
+        target={{ url: url.trim(), branch: "main" }}
       />
 
       <View style={{ gap: 8 }}>
