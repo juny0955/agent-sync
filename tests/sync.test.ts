@@ -116,6 +116,7 @@ test("최초 합집합 뒤 생성, 수정, 삭제가 양방향으로 전파되�
   const a = host("a", [profile("1", "하나", { systemPrompt: "hi", options: { effort: "high" } }), profile("2")]);
   const b = host("b", [profile("3")]);
   assert.deepEqual(await a.sync(), { 1: "upload", 2: "upload" });
+  assert.equal(run(bare, "log", "-1", "--format=%s", "main").trim(), "Sync Paseo agent profiles");
   commitRemote({ "README.md": "keep" });
   assert.deepEqual(await b.sync(), { 3: "upload", 1: "download", 2: "download" });
   assert.deepEqual(await a.sync(), { 3: "download" });

@@ -190,7 +190,7 @@ export async function applySync(
     // push를 먼저 한다. 거부되면 로컬은 그대로이고, 이후 로컬 적용이 실패해도 남은 변경은 다음 미리보기에 다시 나온다.
     if (uploads.length > 0) {
       const files = uploads.map(({ id }) => ({ path: profileFilePath(id), content: local.get(id)?.content ?? null }));
-      await repo.push(files, "Paseo 프로필 동기화").catch((error: unknown) => {
+      await repo.push(files, "Sync Paseo agent profiles").catch((error: unknown) => {
         if (!(error instanceof GitError)) throw error;
         if (error.code === "conflict") throw new SyncError("stale");
         // 응답을 못 받았으면 원격에 반영됐는지 알 수 없다.
