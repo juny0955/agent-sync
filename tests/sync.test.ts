@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
@@ -36,7 +36,8 @@ function host(name: string, initial: SyncProfile[] = []) {
     backups: [] as SyncProfile[][],
     onBackup: async () => {},
     onPatch: () => {},
-    preview: (): Promise<{ token: string; changes: SyncChange[] }> => handlers.get(previewSyncRpc)!({}, { paseo }),
+    preview: (target = { url: `git@example.test:${bare}`, branch: "main" }): Promise<{ token: string; changes: SyncChange[] }> =>
+      handlers.get(previewSyncRpc)!(previewSyncRpc.input.parse(target), { paseo }),
     apply: (token: string, choices: Record<string, "local" | "remote"> = {}): Promise<{ count: number }> =>
       handlers.get(applySyncRpc)!({ token, resolutions: Object.entries(choices).map(([id, choice]) => ({ id, choice })) }, { paseo }),
     connect: () => handlers.get(connectGitRpc)!({ url: `git@example.test:${bare}`, branch: "main" }, { paseo }),
@@ -206,6 +207,18 @@ test("설정, 로컬, 원격, 기준이 바뀐 토큰은 백업 전에 거부한
     assert.equal(head(), before);
   }
   assert.equal(a.backups.length, 0);
+});
+
+test("화면의 저장소가 저장된 설정과 다르면 원격에 접속하기 전에 미리보기를 거부한다", async () => {
+  const a = host("a", [profile("1")]);
+  const url = `git@example.test:${bare}`;
+  const log = join(root, "ssh.log");
+  writeFileSync(join(root, "ssh"), `#!/bin/sh\necho x >> '${log}'\nfor last; do :; done\neval "$last"\n`);
+  await assert.rejects(a.preview({ url, branch: "dev" }), fails(MESSAGES.stale));
+  await assert.rejects(a.preview({ url: `${url}-old`, branch: "main" }), fails(MESSAGES.stale));
+  assert.equal(existsSync(log), false);
+  assert.equal((await a.preview({ url, branch: "main" })).changes.length, 1);
+  assert.equal(existsSync(log), true);
 });
 
 test("백업하는 동안 바뀌면 쓰기 직전에 거부하고, 백업 실패 시 아무것도 바꾸지 않는다", async () => {

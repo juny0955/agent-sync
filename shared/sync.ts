@@ -1,5 +1,6 @@
 import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
+import { gitSettingsSchema } from "./git";
 
 // 클라이언트에 그대로 보여도 되는 고정 문구만 둔다. 주소나 프로필 내용을 섞지 않는다.
 export const SYNC_ERROR_MESSAGES = {
@@ -25,10 +26,11 @@ export const syncChangeSchema = z.object({
 });
 export type SyncChange = z.infer<typeof syncChangeSchema>;
 
+/** 입력은 화면에 보이는 저장소다. 저장된 설정과 다르면 stale로 거부한다. */
 export const previewSyncRpc = defineRpc({
   name: "sync.preview",
   permissions: ["daemon.manage"],
-  input: z.object({}),
+  input: gitSettingsSchema,
   output: z.object({ token: z.string(), changes: z.array(syncChangeSchema) }),
 });
 

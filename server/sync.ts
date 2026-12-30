@@ -126,8 +126,13 @@ async function readState(dataDir: string, paseo: Paseo, settings: GitSettings, h
   return { local, base, token: snapshotToken(settings, head, local, base) };
 }
 
-export async function previewSync(dataDir: string, paseo: Paseo): Promise<{ token: string; changes: SyncChange[] }> {
+export async function previewSync(
+  dataDir: string,
+  paseo: Paseo,
+  expected: GitSettings,
+): Promise<{ token: string; changes: SyncChange[] }> {
   const settings = await readGitSettings(dataDir);
+  if (settings.url !== expected.url || settings.branch !== expected.branch) throw new SyncError("stale");
   return withRemoteProfiles(dataDir, settings, async ({ head, files }) => {
     const { local, base, token } = await readState(dataDir, paseo, settings, head);
     return { token, changes: compare(local, parseRemote(files), base) };
@@ -220,7 +225,7 @@ async function safely<T>(task: () => Promise<T>): Promise<T> {
 }
 
 export function registerSync(server: PluginServerContext, backup: Backup): void {
-  server.handle(previewSyncRpc, (_, { paseo }) => safely(() => previewSync(server.dataDir, paseo)));
+  server.handle(previewSyncRpc, (input, { paseo }) => safely(() => previewSync(server.dataDir, paseo, input)));
   server.handle(applySyncRpc, (input, { paseo }) =>
     withProfileLock(() => safely(() => applySync(server.dataDir, paseo, backup, input))),
   );
