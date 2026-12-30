@@ -205,3 +205,35 @@ test("refuses older settings on a custom provider before writing", async () => {
   await assert.rejects(applyProfileChanges(mock.paseo, [{ id: "x", expected: null, next }]), code("invalid"));
   assert.equal(mock.patches.length, 0);
 });
+
+test("refuses to overwrite an unrelated edit before patch and detects edits after patch", async () => {
+  for (const afterPatch of [false, true]) {
+    const mock = mockPaseo([a, { ...a, id: "b" }]);
+    const get = mock.paseo.config.get;
+    let reads = 0;
+    mock.paseo.config.get = async () => {
+      if (++reads === (afterPatch ? 3 : 2)) mock.stored()[1].name = "external";
+      return get();
+    };
+    await assert.rejects(
+      applyProfileChanges(mock.paseo, [{ id: "a", expected: a, next: { ...a, name: "edited" } }]),
+      code(afterPatch ? "unverified" : "stale"),
+    );
+    assert.equal(mock.patches.length, afterPatch ? 1 : 0);
+    assert.equal(mock.stored()[1].name, "external");
+  }
+});
+
+test("rejects a mismatched patch response even when the stored list matches", async () => {
+  const mock = mockPaseo([a]);
+  const patch = mock.paseo.config.patch;
+  mock.paseo.config.patch = async (input) => {
+    const result = await patch(input);
+    return { ...result, config: { ...result.config, agentProfiles: [] } };
+  };
+  await assert.rejects(
+    applyProfileChanges(mock.paseo, [{ id: "a", expected: a, next: { ...a, name: "edited" } }]),
+    code("unverified"),
+  );
+  assert.equal(mock.stored()[0].name, "edited");
+});

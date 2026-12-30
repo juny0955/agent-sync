@@ -210,7 +210,9 @@ async function pushFiles(
   }
   const tree = (await git(cwd, ["write-tree"])).trim();
   const commit = (await git(cwd, ["commit-tree", tree, ...(head ? ["-p", head] : []), "-m", message])).trim();
-  await git(cwd, ["push", "--quiet", url, `${commit}:refs/heads/${branch}`], NETWORK_TIMEOUT_MS);
+  const ref = `refs/heads/${branch}`;
+  // 빈 기대값은 브랜치가 아직 없을 때만 생성하도록 한다.
+  await git(cwd, ["push", "--quiet", `--force-with-lease=${ref}:${head ?? ""}`, url, `${commit}:${ref}`], NETWORK_TIMEOUT_MS);
 }
 
 /** 임시 저장소에 원격을 받아 작업하고 항상 지운다. push에 실패한 커밋이 남아 재시도를 막지 않는다. */
