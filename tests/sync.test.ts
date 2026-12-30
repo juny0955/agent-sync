@@ -9,7 +9,7 @@ import { registerGit } from "../server/git";
 import { withProfileLock } from "../server/operation";
 import { profileFilePath, type SyncProfile } from "../server/profiles";
 import { registerSync } from "../server/sync";
-import { connectGitRpc } from "../shared/git";
+import { connectGitRpc, GIT_INPUT_MESSAGES } from "../shared/git";
 import { applySyncRpc, previewSyncRpc, SYNC_ERROR_MESSAGES as MESSAGES, type SyncChange } from "../shared/sync";
 
 const originalEnv = { ...process.env };
@@ -198,7 +198,6 @@ test("설정, 로컬, 원격, 기준이 바뀐 토큰은 백업 전에 거부한
     () => void (a.profiles[0].name = "바뀜"),
     () => commitRemote({ "README.md": "x" }),
     () => writeFileSync(baseFile, "[]"),
-    () => writeFileSync(settingsFile, JSON.stringify({ url: `git@example.test:${bare}`, branch: "dev" })),
   ];
   for (const mutate of mutations) {
     const { token } = await a.preview();
@@ -207,6 +206,13 @@ test("설정, 로컬, 원격, 기준이 바뀐 토큰은 백업 전에 거부한
     await assert.rejects(a.apply(token), fails(MESSAGES.stale));
     assert.equal(head(), before);
   }
+  const { token } = await a.preview();
+  const legacy = { url: `git@example.test:${bare}`, branch: "dev" };
+  writeFileSync(settingsFile, JSON.stringify(legacy));
+  const before = run(bare, "for-each-ref");
+  await assert.rejects(a.preview(legacy), fails(GIT_INPUT_MESSAGES.branch_invalid));
+  await assert.rejects(a.apply(token), fails(GIT_INPUT_MESSAGES.branch_invalid));
+  assert.equal(run(bare, "for-each-ref"), before);
   assert.equal(a.backups.length, 0);
 });
 

@@ -11,7 +11,7 @@ export const GIT_ERROR_MESSAGES = {
   auth: "Git 인증에 실패했습니다. 호스트의 자격 증명 또는 SSH 키를 확인해 주세요.",
   permission: "저장소에 쓸 권한이 없습니다. 계정 권한과 브랜치 보호 설정을 확인해 주세요.",
   not_found: "저장소를 찾을 수 없거나 접근 권한이 없습니다. URL을 확인해 주세요.",
-  branch: "원격 저장소에 해당 브랜치가 없습니다.",
+  branch: "원격 저장소에 main 브랜치가 없습니다.",
   tls: "Git 서버의 TLS 인증서를 확인할 수 없습니다.",
   network: "Git 서버에 연결할 수 없습니다. 주소와 네트워크를 확인해 주세요.",
   conflict: "로컬 변경과 원격 변경이 충돌합니다. 로컬 작업은 그대로 보존했습니다.",
@@ -22,7 +22,7 @@ export const GIT_INPUT_MESSAGES = {
   url_required: "저장소 URL을 입력해 주세요.",
   url_credentials: "URL에 자격 증명을 넣을 수 없습니다. 호스트의 기존 Git 인증을 사용해 주세요.",
   url_invalid: "HTTPS 또는 SSH 저장소 URL을 입력해 주세요.",
-  branch_invalid: "브랜치 이름이 올바르지 않습니다.",
+  branch_invalid: "main 브랜치만 지원합니다. 저장소를 다시 연결해 주세요.",
 };
 
 export const gitSettingsSchema = z.object({ url: z.string(), branch: z.string() });

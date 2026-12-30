@@ -78,7 +78,7 @@ export async function registerAuto(server: PluginServerContext) {
   }
 
   function changeTarget(target: GitSettings) {
-    if (matches(target)) return;
+    if (matches(target) && (target.branch === "main" || !settings.enabled)) return;
     save({ ...defaults(target), intervalMinutes: settings.intervalMinutes });
     failure = null;
     schedule();
@@ -159,6 +159,7 @@ export async function registerAuto(server: PluginServerContext) {
     const target = await readGitSettings(dataDir);
     changeTarget(target);
     if (input.url !== target.url || input.branch !== target.branch) throw new SyncError("stale");
+    if (input.branch !== "main") throw new GitError("input");
     if (input.enabled && !matches(await validateGitSettings(dataDir, target))) throw new GitError("input");
     save({ ...settings, enabled: input.enabled, intervalMinutes: interval.data });
     failure = null;

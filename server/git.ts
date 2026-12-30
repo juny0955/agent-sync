@@ -100,9 +100,8 @@ const HTTPS_URL = new RegExp(String.raw`^https://${HOST}(?::\d{1,5})?/[^?#]+$`, 
 const SSH_URL = new RegExp(String.raw`^ssh://(?:${USER}@)?${HOST}(?::\d{1,5})?/[^?#]+$`, "i");
 const SCP_URL = new RegExp(String.raw`^${USER}@${HOST}:[^-:][^?#]*$`);
 
-export async function validateGitSettings(dataDir: string, input: GitSettings): Promise<GitSettings> {
-  const url = input.url.trim();
-  const branch = input.branch.trim();
+function validateUrl(value: string): string {
+  const url = value.trim();
   if (!url) throw new GitError("input", GIT_INPUT_MESSAGES.url_required);
   if (/^https:\/\/[^/]*@/i.test(url) || /^ssh:\/\/[^/@]*:[^/]*@/i.test(url)) {
     throw new GitError("input", GIT_INPUT_MESSAGES.url_credentials);
@@ -110,14 +109,12 @@ export async function validateGitSettings(dataDir: string, input: GitSettings): 
   if (url.length > 2048 || /[\s\\\x00-\x1f\x7f]/.test(url) || ![HTTPS_URL, SSH_URL, SCP_URL].some((p) => p.test(url))) {
     throw new GitError("input", GIT_INPUT_MESSAGES.url_invalid);
   }
-  const invalidBranch = new GitError("input", GIT_INPUT_MESSAGES.branch_invalid);
-  if (!branch || branch.length > 200 || branch.startsWith("-") || branch === "HEAD" || branch.includes("\0")) {
-    throw invalidBranch;
-  }
-  await git(dataDir, ["check-ref-format", `refs/heads/${branch}`]).catch((error: GitError) => {
-    throw error.code === "unknown" ? invalidBranch : error;
-  });
-  return { url, branch };
+  return url;
+}
+
+export async function validateGitSettings(_dataDir: string, { url, branch }: GitSettings): Promise<GitSettings> {
+  if (branch !== "main") throw new GitError("input", GIT_INPUT_MESSAGES.branch_invalid);
+  return { url: validateUrl(url), branch };
 }
 
 const settingsPath = (dataDir: string) => join(dataDir, "git.json");
@@ -264,7 +261,14 @@ export async function withRemoteProfiles<T>(
 }
 
 export function registerGit(server: PluginServerContext, beforeSave?: (settings: GitSettings) => void): void {
-  server.handle(getGitSettingsRpc, () => readGitSettings(server.dataDir));
+  server.handle(getGitSettingsRpc, async () => {
+    const { url, branch } = await readGitSettings(server.dataDir);
+    try {
+      return { url: validateUrl(url), branch };
+    } catch {
+      return { url: "", branch };
+    }
+  });
   server.handle(connectGitRpc, (input) =>
     withProfileLock(() => connectGit(server.dataDir, input, CONNECT_TIMEOUT_MS, beforeSave)),
   );

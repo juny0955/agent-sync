@@ -63,7 +63,7 @@ test("허용 URL과 브랜치만 통과한다", async () => {
     "https://github.com/a/b.git", "https://git.example.com:8443/a/b", "ssh://git@example.com:22/a/b.git",
     "ssh://example.com/a/b", "git@github.com:a/b.git",
   ]) {
-    assert.deepEqual(await validateGitSettings(dataDir, { url: ` ${url} `, branch: "feature/x" }), { url, branch: "feature/x" });
+    assert.deepEqual(await validateGitSettings(dataDir, { url: ` ${url} `, branch: "main" }), { url, branch: "main" });
   }
   for (const url of [
     "", "http://example.com/a", "https://user:SECRET@example.com/a", "https://SECRET@example.com/a", "https://example.com/a?t=SECRET",
@@ -72,7 +72,7 @@ test("허용 URL과 브랜치만 통과한다", async () => {
   ]) {
     await assert.rejects(validateGitSettings(dataDir, { url, branch: "main" }), code("input"), url);
   }
-  for (const branch of ["", "-x", "HEAD", "a..b", "a b", "a:b", "+a*", "a.lock", "@{-1}", "a\0b"]) {
+  for (const branch of ["", "feature/x", "Main", " main ", "-x", "HEAD", "a..b", "a b", "a:b", "+a*", "a.lock", "@{-1}", "a\0b"]) {
     await assert.rejects(validateGitSettings(dataDir, { ...settings, branch }), code("input"), branch);
   }
 });
@@ -85,6 +85,14 @@ test("RPC는 daemon.manage만 허용하고 기본값을 반환한 뒤 연결을 
   } as unknown as PluginServerContext);
   assert.deepEqual([getGitSettingsRpc.permissions, connectGitRpc.permissions], [["daemon.manage"], ["daemon.manage"]]);
   assert.deepEqual(await handlers.get(getGitSettingsRpc)!({}), { url: "", branch: "main" });
+  const legacy = { ...settings, branch: "dev" };
+  const file = join(dataDir, "git.json");
+  writeFileSync(file, JSON.stringify(legacy));
+  assert.deepEqual(await handlers.get(getGitSettingsRpc)!({}), legacy);
+  await assert.rejects(handlers.get(connectGitRpc)!(legacy), code("input"));
+  assert.deepEqual(await readGitSettings(dataDir), legacy);
+  writeFileSync(file, JSON.stringify({ ...legacy, url: "https://SECRET@example.com/a" }));
+  assert.deepEqual(await handlers.get(getGitSettingsRpc)!({}), { ...legacy, url: "" });
   assert.deepEqual(await handlers.get(connectGitRpc)!(settings), settings);
   assert.deepEqual(await handlers.get(getGitSettingsRpc)!({}), settings);
 });
@@ -111,9 +119,10 @@ test("core.sshCommand 설정을 유지한다", async () => {
 
 test("연결 오류를 구별하고 기존 설정을 보존한다", async () => {
   await connectGit(dataDir, settings);
-  seed({ "a.txt": "1" });
+  seed({ "a.txt": "1" }, "dev");
 
-  await assert.rejects(connectGit(dataDir, { ...settings, branch: "none" }), code("branch"));
+  await assert.rejects(connectGit(dataDir, settings), code("branch"));
+  run(bare, "branch", "main", "dev");
   await assert.rejects(connectGit(dataDir, { ...settings, url: settings.url + "-none" }), code("not_found"));
   const failures: [string, string][] = [
     ["git@example.test: Permission denied (publickey).", "auth"],
@@ -189,14 +198,13 @@ test("profiles/의 심볼릭 링크와 예상 밖 파일을 거부한다", async
     (work) => (mkdirSync(join(work, "profiles")), writeFileSync(join(work, "profiles/other.txt"), "x")),
     (work) => (mkdirSync(join(work, "profiles")), writeFileSync(join(work, file("a")), Buffer.from([0xff, 0xfe]))),
   ];
-  for (const [index, prepare] of cases.entries()) {
-    const branch = `case-${index}`;
+  for (const prepare of cases) {
     const work = mkdtempSync(join(root, "bad-"));
-    run(work, "init", "-q", "-b", branch);
+    run(work, "init", "-q", "-b", "main");
     prepare(work);
     run(work, "add", "-A");
     run(work, "commit", "-qm", "x");
-    run(work, "push", "-q", bare, branch);
-    await assert.rejects(withRemoteProfiles(dataDir, { ...settings, branch }, async () => {}), code("content"), branch);
+    run(work, "push", "-q", "--force", bare, "main");
+    await assert.rejects(withRemoteProfiles(dataDir, settings, async () => {}), code("content"));
   }
 });
